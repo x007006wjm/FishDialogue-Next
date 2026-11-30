@@ -1,0 +1,123 @@
+#chat .fa-inline {
+    display: inline-flex;
+    vertical-align: middle;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 5px;
+    padding: 2px 7px;
+    margin: 2px 4px;
+    border: 1px solid #67bca455;
+    border-radius: 16px;
+    background: #67bca40d;
+    font-size: 12px;
+    line-height: 1.5;
+    user-select: none;
+}
+#chat .fa-inline button {
+    color: inherit;
+    background: transparent;
+    border: 0;
+    padding: 1px 4px;
+    cursor: pointer;
+    font: inherit;
+}
+#chat .fa-inline button:hover { color: #68cab6; }
+#chat .fa-inline button:disabled { opacity: .45; cursor: default; }
+#chat .fa-line-state { opacity: .65; font-size: 10px; }
+#chat .fa-line-active { background: #68cab626; border-color: #68cab6; }
+
+#chat .fa-line-dock {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin: 8px 0 4px;
+    clear: both;
+}
+
+#chat .fa-msg-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin: 6px 0 2px;
+    font-size: 12px;
+    user-select: none;
+    clear: both;
+}
+#chat .fa-bar-btn {
+    color: inherit;
+    background: #67bca414;
+    border: 1px solid #67bca455;
+    border-radius: 14px;
+    padding: 2px 9px;
+    font-size: 12px;
+    line-height: 1.5;
+    cursor: pointer;
+}
+#chat .fa-bar-btn:hover {
+    background: #68cab628;
+    border-color: #68cab6;
+}
+#chat .fa-bar-note {
+    font-size: 11px;
+    opacity: .7;
+}
+#chat .fa-bar-warn { color: #e2b86b; opacity: .95; }
+#chat .fa-bar-error { color: #e57373; opacity: .95; }
+
+#fish-dialogue label { display: block; margin: 8px 0; }
+#fish-dialogue label.checkbox_label { display: flex; align-items: center; gap: 6px; }
+#fish-dialogue input:not([type=checkbox]),
+#fish-dialogue textarea,
+#fish-dialogue select { width: 100%; box-sizing: border-box; }
+#fish-dialogue .fa-row,
+#fish-dialogue .fa-voice,
+#fish-dialogue .fa-library-item {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    align-items: center;
+}
+#fish-dialogue .fa-flex-1 { flex: 1; min-width: 120px; }
+#fish-dialogue .fa-voice input { flex: 1; min-width: 100px; width: auto; }
+#fish-dialogue pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 260px; overflow: auto; }
+#fish-dialogue details { margin: 8px 0; }
+#fish-dialogue summary { cursor: pointer; font-weight: 600; }
+#fish-dialogue #fa-progress-bar { width: 100%; }
+#fish-dialogue #fa-progress-list,
+#fish-dialogue #fa-library-list { max-height: 300px; overflow: auto; }
+#fish-dialogue .fa-job small,
+#fish-dialogue .fa-library-item small { display: block; }
+#fish-dialogue .fa-library-item { margin: 8px 0; justify-content: space-between; }
+
+.fa-error-dialog {
+    max-width: min(90vw, 520px);
+    color: var(--SmartThemeBodyColor, inherit);
+    background: var(--SmartThemeBlurTintColor, #333);
+    border: 1px solid;
+    border-radius: 8px;
+}
+.fa-error-dialog p { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+#fish-dialogue { width: 100%; min-width: 0; box-sizing: border-box; }
+#fish-dialogue > .inline-drawer { width: 100%; min-width: 0; }
+#fish-dialogue .inline-drawer-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+#fish-dialogue .inline-drawer-content { display: none; min-width: 0; overflow-x: auto; }
+#fish-dialogue button,
+#chat .fa-inline button,
+#chat .fa-bar-btn,
+.fa-error-dialog button {
+    writing-mode: horizontal-tb !important;
+    text-orientation: mixed !important;
+    width: auto !important;
+    min-width: max-content;
+    max-width: none;
+    flex: 0 0 auto;
+    white-space: nowrap !important;
+    word-break: normal !important;
+    overflow-wrap: normal !important;
+    height: auto;
+    line-height: 1.5;
+}
+#fish-dialogue .fa-default-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+#fish-dialogue .fa-default-heading label { margin: 8px 0; }

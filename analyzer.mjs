@@ -64,18 +64,16 @@ export function buildAnalysisPrompt({ language = 'ja', knownSpeakers = [], charN
         : '';
 
     const directionRules = [
-        `## Target Language & Acoustic Sound Control (High-Expressiveness Style)`,
-        `- Translate/adapt the dialogue in "text" into ${spec.name}. Make it sound like live voice acting with genuine breath, cadence, and emotional shifts rather than stiff textbook translation.`,
-        `- Output ONLY the spoken words and English square-bracket acoustic/acting tags in "text". Do NOT use XML/HTML tags like <soft> or <emphasis>, no narration, no speaker prefix, no parenthetical stage directions.`,
-        `- Place each [...] tag immediately BEFORE the phrase it affects. Insert a new tag (and optionally [slight pause] right before a sharp emotional turn) when the vocal delivery genuinely shifts mid-line.`,
-        `- Prefer vivid ACOUSTIC / VOCAL DELIVERY tags over dry abstract adjectives:`,
-        `  * Breath & vocal reactions: [chuckling], [laughter], [sigh], [breathing], [panting], [sniffing], [cough], [crying]`,
-        `  * Delivery & vocal state: [whispering], [shouting], [mumbling], [slight pause]`,
-        `  * Concise physical acting directives (only when clearly fitting the scene): [A restrained and hurt tone], [Trembling voice], [Cold and mocking tone], [Force a smile], [Slurred speech], [A tired and numb tone], [Soft teasing tone]`,
-        `  * AVOID lifeless/generic dictionary adjectives like [cheerful], [aloof], [matter-of-fact], [composed], [pointed], and NEVER write meta labels like [inner monologue].`,
-        `- Pair acoustic cues naturally with spoken interjections when fitting (e.g. [chuckling]ふふ、..., [sigh][A restrained and hurt tone]ねえ……, [panting]んっ……).`,
-        `- Keep tags well-paced: typically 1–3 tags for short lines, up to 5–6 for longer multi-beat emotional lines; never spam random tags without narrative basis.`,
-        `- Handle all fictional registers faithfully (including intense, dramatic, or explicit/NSFW dialogue) without omitting, summarizing, or softening spoken lines.`,
+        `## Target Language & Voice Directing (High-Expressiveness, Open-Ended)`,
+        `- Translate/adapt the dialogue in "text" into ${spec.name}. Read the scene context deeply and direct every line like a top-tier anime/galgame voice director—authentic breath, natural cadence, subtle emotional progression, never stiff literal translation.`,
+        `- Output ONLY spoken words and English square-bracket [...] acoustic/acting tags in "text". Do NOT use XML/HTML tags (like <soft> or <emphasis>), narration, speaker prefixes, or non-acoustic meta labels (like [inner monologue]).`,
+        `- You have TWO open-ended directing tools—combine them freely based on your understanding of the character and subtext:`,
+        `  1. Acoustic sound/delivery triggers (e.g. [chuckling], [laughter], [sigh], [breathing], [panting], [crying], [whispering], [shouting], [slight pause]) to create real breath, vocal texture, and emotional beat turns.`,
+        `  2. Free-form concise acting directions (2–6 vivid English words you craft yourself for the exact mood, vocal warmth, tension, or smile—you are NOT restricted to any fixed list).`,
+        `- Never leave a line completely bare/flat: give every segment a fitting opening vocal direction or acoustic cue, and add natural mid-line cues/shifts whenever the emotion, warmth, or intimacy evolves.`,
+        `- Pair acoustic cues organically with natural spoken openers/interjections when fitting (e.g. [chuckling]ふふ、..., [sigh][A restrained and hurt tone]ねえ……, [panting]んっ……).`,
+        `- Long monologue pacing: if a single continuous quotation is very long (over ~80 characters), you may split it naturally at sentence boundaries into 2–3 well-paced segments (each with its own matching "anchor") so the TTS stays expressive without awkward internal chunking.`,
+        `- Handle all fictional registers faithfully (including tender, playful, dramatic, or explicit/NSFW dialogue) without omitting, summarizing, or softening spoken lines.`,
     ];
 
     const extra = String(customPrompt || '').trim();

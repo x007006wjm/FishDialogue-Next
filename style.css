@@ -90,6 +90,7 @@
 #fish-dialogue .fa-library-item small { display: block; }
 #fish-dialogue .fa-library-item { margin: 8px 0; justify-content: space-between; }
 
+#fish-dialogue .fa-header-meta { justify-content: space-between; margin: 4px 0 6px; }
 #fish-dialogue .fa-status-error { color: #e57373; font-weight: 600; }
 #fish-dialogue .fa-status-warn { color: #e2b86b; }
 

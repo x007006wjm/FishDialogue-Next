@@ -19,6 +19,7 @@ export const DEFAULTS = Object.freeze({
     llmTemperature: 0.3,
     llmContextCount: 2,
     llmCustomPrompt: '',
+    llmStripPatterns: '',
 
     // Workflow & behavior
     language: 'ja',
@@ -52,14 +53,35 @@ export function stripExcluded(text) {
         .replace(/<(script|style|pre|code|iframe|html)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi, mask);
 }
 
-export function cleanTextForAnalysis(text) {
-    return String(text ?? '')
-        .replace(/<(think|thinking|reasoning)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi, '')
+export function cleanTextForAnalysis(text, customStripPatterns = '') {
+    let out = String(text ?? '')
+        // Strip standard and custom thinking/reasoning tags (e.g. <think>, <acg_think>, <thinking>, <reasoning>).
+        .replace(/<([a-z0-9_-]*(?:think|thinking|reasoning)[a-z0-9_-]*)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi, '')
+        // Strip fenced code blocks.
         .replace(/```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)/g, '')
+        // Strip inline image generation blocks such as image###{...}###.
+        .replace(/image###[\s\S]*?###/gi, '')
+        // Strip HTML comments (e.g. <!-- SDC-start ... -->).
+        .replace(/<!--[\s\S]*?-->/g, '')
+        // Strip non-dialogue HTML blocks and legacy Talk-Emo tags.
         .replace(/<(script|style|iframe|details)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi, '')
-        .replace(/<talk-emo\s*>[\s\S]*?<\/talk-emo\s*>/gi, '')
-        .replace(/\n{3,}/g, '\n\n')
-        .trim();
+        .replace(/<talk-emo\s*>[\s\S]*?<\/talk-emo\s*>/gi, '');
+
+    if (customStripPatterns) {
+        for (const rawLine of String(customStripPatterns).split(/\r?\n/)) {
+            const line = rawLine.trim();
+            if (!line) continue;
+            try {
+                const m = /^\/([\s\S]+)\/([gimsuy]*)$/.exec(line);
+                const rx = m ? new RegExp(m[1], m[2].includes('g') ? m[2] : m[2] + 'g') : new RegExp(line, 'g');
+                out = out.replace(rx, '');
+            } catch {
+                // Ignore invalid user regex lines safely.
+            }
+        }
+    }
+
+    return out.replace(/\n{3,}/g, '\n\n').trim();
 }
 
 export function isBlocked(speaker, settings, userName = '') {

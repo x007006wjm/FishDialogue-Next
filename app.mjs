@@ -82,12 +82,15 @@ export function mountApp({ version = '2.0.4', keepOpen = false, reload = () => {
         <label class="fa-flex-1">附带上下文条数（0–6）
           <input id="fa-llm-ctx" type="number" min="0" max="6" class="text_pole">
         </label>
-        <label class="fa-flex-1">Temperature（0–1.5）
+        <label class="fa-flex-1">Temperature（推荐 0.2–0.4）
           <input id="fa-llm-temp" type="number" min="0" max="1.5" step="0.1" class="text_pole">
         </label>
       </div>
       <label>自定义补充提示词（可选，例如口癖/语气偏好/特定角色称呼规则）
         <textarea id="fa-llm-prompt" class="text_pole" rows="2" placeholder="可选：补充给旁路模型的翻译或情绪标注指令"></textarea>
+      </label>
+      <label>正文预处理清洗正则（可选，每行一条 /pattern/flags，省 token）
+        <textarea id="fa-llm-strip" class="text_pole" rows="2" placeholder="已内置清洗 &lt;acg_think&gt;、&lt;think&gt;、image###...###；可额外填如 /【Step[\s\S]*?』/g"></textarea>
       </label>
       <label class="checkbox_label"><input id="fa-ignore-user" type="checkbox"> 自动跳过当前 User 台词（抢话流专用，自动读取 Persona 名）</label>
       <label class="checkbox_label"><input id="fa-fallback" type="checkbox"> 未解析时兼容提取普通双引号（无情绪标签）</label>
@@ -648,6 +651,7 @@ export function mountApp({ version = '2.0.4', keepOpen = false, reload = () => {
     bind('llm-ctx', 'llmContextCount', 'number');
     bind('llm-temp', 'llmTemperature', 'number');
     bind('llm-prompt', 'llmCustomPrompt');
+    bind('llm-strip', 'llmStripPatterns');
     bind('ignore-user', 'ignoreUser', 'checkbox');
     bind('fallback', 'fallback', 'checkbox');
 

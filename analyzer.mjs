@@ -65,13 +65,16 @@ export function buildAnalysisPrompt({ language = 'ja', knownSpeakers = [], charN
 
     const directionRules = drama3
         ? [
-            `## Target Language & Drama 3 Voice Direction`,
-            `- Translate/adapt the dialogue in "text" into ${spec.name}. If already in the target language, preserve its natural spoken flow.`,
-            `- Output ONLY the spoken words, square-bracket directions/sound cues, and optional paired word-level tags. No narration, no speaker prefix, no parenthetical stage directions.`,
-            `- Plain-language performance directions in [...]: direct the voice actor naturally (emotion + physical delivery, e.g. [teasing, smiling lightly], [breathless, voice trembling], [choked up, crying quietly]). You may insert a new [...] mid-sentence when the emotional beat genuinely shifts.`,
-            `- Inline non-verbal cues in [...]: [sigh], [laughs], [chuckling], [panting], [cough], [crying] where supported by the scene.`,
-            `- Optional paired word-level tags to emphasize or soften specific phrases: <whisper>...</whisper>, <soft>...</soft>, <emphasis>...</emphasis>, <slow>...</slow>, <fast>...</fast>, <forceful>...</forceful>. Always properly close any paired tag you open.`,
-            `- Rely on natural punctuation (、。！？, . ! ?) for rhythm; avoid overusing ellipses (……) and avoid cluttering short lines with excessive directions.`,
+            `## Target Language & Drama 3 Voice Direction (CRITICAL FOR EXPRESSIVENESS)`,
+            `- Translate/adapt the dialogue in "text" into ${spec.name}. Preserve the character's persona and register, but make every line sound like live anime/galgame voice acting (natural breath, cadence, conversational particles) rather than stiff literal translation.`,
+            `- Output ONLY the spoken words, square-bracket acting directions/sound cues, and paired word-level tags. No narration, no speaker prefix, no parenthetical stage directions.`,
+            `- Write VIVID, PHYSICAL voice-acting directions inside [...] (how the voice actually sounds: breathiness, tension, speed, vocal weight, smiling/scoffing edge), NOT dry abstract dictionary adjectives.`,
+            `  * BAD (flat, lifeless): [aloof, matter-of-fact], [composed, pointed], [suspicious, inner monologue], [cool, indifferent]`,
+            `  * GOOD (alive, playable by TTS): [cool clipped voice, keeping a sharp edge], [dry quiet scoff, speaking with thinly veiled sarcasm], [voice softening unexpectedly, a gentle exhale], [low stern warning, leaning in slightly], [breathless and flustered, voice trembling]`,
+            `- NEVER write meta/non-acoustic labels like "inner monologue", "narration", or plot summaries inside [...].`,
+            `- Dynamic contrast makes Drama 3 shine: on medium or longer lines where the emotional beat shifts, insert a mid-sentence [...] shift or a natural vocal cue ([sigh], [chuckling], [laughs], [breathing], [panting], [crying]) right where the beat turns.`,
+            `- Actively use paired word-level tags to create vocal dynamics and contrast when fitting: <whisper>...</whisper>, <soft>...</soft>, <emphasis>...</emphasis>, <slow>...</slow>, <fast>...</fast>, <forceful>...</forceful>. Always close every paired tag you open.`,
+            `- Rely on natural punctuation (、。！？, . ! ?) for rhythm; avoid overusing ellipses (……).`,
             `- Handle all fictional registers faithfully (including intense, dramatic, or explicit/NSFW dialogue) without omitting, summarizing, or softening spoken lines.`,
         ]
         : [
@@ -82,6 +85,7 @@ export function buildAnalysisPrompt({ language = 'ja', knownSpeakers = [], charN
             `- Do NOT use timing/speed tags ([slight pause], [long pause], [speaking fast], [speaking slowly]), as they disrupt natural Fish S2 prosody.`,
             `- Keep tags minimal and restrained: use at most 1-2 simple standard tags per segment ONLY when strongly supported by the scene, and NEVER stack multiple tags consecutively.`,
             `- Preferred standard tags: [breathing], [panting], [sigh], [sniffing], [laughter], [chuckling], [cough], [crying], [whispering], [shouting], [mumbling], [happy], [sad], [angry], [scared], [excited].`,
+            `- NEVER write meta labels like "inner monologue" inside [...].`,
             `- Handle all fictional registers faithfully (including intense, dramatic, or explicit/NSFW dialogue) without omitting, summarizing, or softening spoken lines.`,
         ];
 
@@ -89,11 +93,11 @@ export function buildAnalysisPrompt({ language = 'ja', knownSpeakers = [], charN
     const extra = String(customPrompt || '').trim();
     return [
         `You are a voice-script extraction and directing engine for Fish Audio ${drama3 ? 'Drama 3' : 'S2'} TTS.`,
-        `Analyze the target story message and extract every eligible spoken line or explicit first-person inner monologue into a structured JSON script.`,
+        `Analyze the target story message and extract every eligible quoted spoken line into a structured JSON script.`,
         ``,
         `## Extraction Rules`,
-        `- Eligible: spoken dialogue, vocalized cries/moans/whispers, and explicit first-person inner monologue clearly attributed to a character.`,
-        `- Not eligible: pure environmental description, third-person narration, actions, indirect speech, quoted titles/terms, or status/system UI blocks.`,
+        `- Eligible: direct spoken dialogue enclosed in quotation marks (e.g. “...” / "..." / 「...」 / 『...』) or unmistakable vocalized cries/whispers.`,
+        `- Not eligible: unquoted third-person thoughts/psychological narration, pure environmental description, actions, indirect speech, quoted titles/terms, behind-the-scenes CoT/planning notes, or status/system UI blocks.`,
         userSkipRule,
         `- Keep original chronological order.`,
         `- One segment belongs to ONE speaker only.`,
@@ -113,13 +117,13 @@ export function buildAnalysisPrompt({ language = 'ja', knownSpeakers = [], charN
     ].filter(Boolean).join('\n');
 }
 
-export function buildUserPayload({ targetText, contextMessages = [], targetSpeaker = '' }) {
-    const cleaned = cleanTextForAnalysis(targetText);
+export function buildUserPayload({ targetText, contextMessages = [], targetSpeaker = '', stripPatterns = '' }) {
+    const cleaned = cleanTextForAnalysis(targetText, stripPatterns);
     const parts = [];
     if (contextMessages.length) {
         parts.push('### Recent Context (reference ONLY, do NOT extract dialogue from this section)');
         for (const msg of contextMessages) {
-            const snippet = cleanTextForAnalysis(msg.mes).slice(-800);
+            const snippet = cleanTextForAnalysis(msg.mes, stripPatterns).slice(-800);
             if (!snippet) continue;
             parts.push(`[${msg.name || (msg.is_user ? 'User' : 'Assistant')}]: ${snippet}`);
         }
@@ -190,7 +194,8 @@ export async function analyzeDialogue({
     onDebug,
     fetcher = fetch,
 }) {
-    const cleaned = cleanTextForAnalysis(targetText);
+    const stripPatterns = settings.llmStripPatterns || '';
+    const cleaned = cleanTextForAnalysis(targetText, stripPatterns);
     if (!cleaned) return [];
 
     const apiKey = String(llmApiKey || '').trim();
@@ -208,7 +213,7 @@ export async function analyzeDialogue({
         ttsModel: settings.model || 's2.1-pro-free',
         customPrompt: settings.llmCustomPrompt,
     });
-    const userPrompt = buildUserPayload({ targetText: cleaned, contextMessages, targetSpeaker });
+    const userPrompt = buildUserPayload({ targetText: cleaned, contextMessages, targetSpeaker, stripPatterns });
 
     const temperature = Number.isFinite(Number(settings.llmTemperature))
         ? Math.min(1.5, Math.max(0, Number(settings.llmTemperature)))

@@ -181,7 +181,7 @@ export function detectAudioType(bytes) {
     return null;
 }
 
-export async function synthesizeBrowser(input, key, store, signal, update = () => {}, fetcher = fetch) {
+export async function synthesizeBrowser(input, key, store, signal, update = () => {}, fetcher = fetch, onDebug = null) {
     const request = ttsRequest(input, key);
     const normalized = {
         ...input,
@@ -193,6 +193,8 @@ export async function synthesizeBrowser(input, key, store, signal, update = () =
         speed: request.speed,
         temperature: request.temperature,
     };
+    const debugBody = JSON.parse(request.options.body);
+    const debugHeaders = { ...request.options.headers, Authorization: 'Bearer [REDACTED]' };
     const id = await audioKey(normalized);
     signal?.throwIfAborted();
     const cached = await store.read(id);
@@ -200,8 +202,26 @@ export async function synthesizeBrowser(input, key, store, signal, update = () =
     input.assetId = id;
     if (cached) {
         input.cacheSource = 'disk';
+        onDebug?.({
+            kind: 'TTS',
+            url: request.url,
+            speaker: input.speaker || '默认',
+            model: request.model,
+            headers: debugHeaders,
+            body: debugBody,
+            cacheHit: true,
+        });
         return cached;
     }
+    onDebug?.({
+        kind: 'TTS',
+        url: request.url,
+        speaker: input.speaker || '默认',
+        model: request.model,
+        headers: debugHeaders,
+        body: debugBody,
+        cacheHit: false,
+    });
     const controller = new AbortController();
     let timedOut = false;
     const abort = () => controller.abort();

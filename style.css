@@ -89,6 +89,10 @@
 #fish-dialogue .fa-job small,
 #fish-dialogue .fa-library-item small { display: block; }
 #fish-dialogue .fa-library-item { margin: 8px 0; justify-content: space-between; }
+#fish-dialogue #fa-debug-list { max-height: 360px; overflow: auto; margin-top: 6px; }
+#fish-dialogue .fa-debug-item { border: 1px solid #ffffff1c; border-radius: 6px; padding: 4px 8px; margin: 6px 0; }
+#fish-dialogue .fa-debug-item summary { font-weight: 500; font-size: 12px; word-break: break-all; }
+#fish-dialogue .fa-debug-item pre { font-size: 11px; margin: 6px 0 2px; max-height: 260px; }
 
 #fish-dialogue .fa-header-meta { justify-content: space-between; margin: 4px 0 6px; }
 #fish-dialogue .fa-status-error { color: #e57373; font-weight: 600; }

@@ -187,6 +187,7 @@ export async function analyzeDialogue({
     settings,
     llmApiKey,
     signal,
+    onDebug,
     fetcher = fetch,
 }) {
     const cleaned = cleanTextForAnalysis(targetText);
@@ -219,6 +220,15 @@ export async function analyzeDialogue({
     signal?.addEventListener('abort', onAbort, { once: true });
     const timer = setTimeout(() => { timedOut = true; controller.abort(); }, 90000);
 
+    const requestBody = {
+        model,
+        temperature,
+        messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userPrompt },
+        ],
+    };
+
     try {
         signal?.throwIfAborted();
         const response = await fetcher(requestUrl, {
@@ -227,14 +237,7 @@ export async function analyzeDialogue({
                 Authorization: `Bearer ${apiKey}`,
                 'Content-Type': 'application/json',
             },
-            body: JSON.stringify({
-                model,
-                temperature,
-                messages: [
-                    { role: 'system', content: systemPrompt },
-                    { role: 'user', content: userPrompt },
-                ],
-            }),
+            body: JSON.stringify(requestBody),
             signal: controller.signal,
             redirect: 'error',
         });
@@ -242,6 +245,7 @@ export async function analyzeDialogue({
         if (!response.ok) {
             let detail = '';
             try { detail = (await response.text()).slice(0, 200); } catch {}
+            onDebug?.({ kind: 'LLM', url: requestUrl, model, body: requestBody, error: `HTTP ${response.status} ${detail}` });
             if (response.status === 404 && settings.llmUseProxy !== false) {
                 throw new Error('旁路 LLM HTTP 404：请确认酒馆 config.yaml 已开启 enableCorsProxy: true 并重启，或检查 Base URL。');
             }
@@ -250,12 +254,20 @@ export async function analyzeDialogue({
 
         const data = await response.json();
         const content = readMessageContent(data);
-        if (!content.trim()) throw new Error('旁路 LLM 返回空内容');
+        if (!content.trim()) {
+            onDebug?.({ kind: 'LLM', url: requestUrl, model, body: requestBody, rawResponse: '' });
+            throw new Error('旁路 LLM 返回空内容');
+        }
 
         const parsed = extractJsonFromModelOutput(content);
         const rawList = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.segments) ? parsed.segments : null);
-        if (!rawList) throw new Error('旁路 LLM JSON 缺少 segments 数组');
-        return normalizeSegments(rawList, settings.language || 'ja');
+        if (!rawList) {
+            onDebug?.({ kind: 'LLM', url: requestUrl, model, body: requestBody, rawResponse: content });
+            throw new Error('旁路 LLM JSON 缺少 segments 数组');
+        }
+        const segments = normalizeSegments(rawList, settings.language || 'ja');
+        onDebug?.({ kind: 'LLM', url: requestUrl, model, body: requestBody, rawResponse: content, segments });
+        return segments;
     } catch (e) {
         if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
         if (timedOut) throw new Error('旁路 LLM 请求超时（90 秒）');

@@ -22,6 +22,7 @@ export function mountApp({ version = '2.0.4', keepOpen = false, reload = () => {
     const audio = new Audio();
     audio.preload = 'auto';
     const logs = [];
+    const debugRecords = [];
     const seenAuto = new Map();
     const activeAnalyses = new Map();
     const eventBindings = [];
@@ -154,6 +155,17 @@ export function mountApp({ version = '2.0.4', keepOpen = false, reload = () => {
     </details>
 
     <details>
+      <summary>请求调试检视（完整 TTS / LLM 请求体）</summary>
+      <div class="fa-row">
+        <button id="fa-debug-copy-tts" type="button">复制最新 TTS 请求体</button>
+        <button id="fa-debug-copy-llm" type="button">复制最新 LLM 请求体</button>
+        <button id="fa-debug-clear" type="button">清空记录</button>
+      </div>
+      <small>保留最近 20 次请求（API Key 已自动脱敏），点开条目查看完整 JSON 请求体与返回内容。</small>
+      <div id="fa-debug-list"></div>
+    </details>
+
+    <details>
       <summary>日志</summary>
       <div class="fa-row">
         <button id="fa-log-export" type="button">导出日志</button>
@@ -259,8 +271,57 @@ export function mountApp({ version = '2.0.4', keepOpen = false, reload = () => {
         await reload();
     });
 
+    function recordDebug(entry) {
+        debugRecords.unshift({ ...entry, at: new Date().toLocaleTimeString() });
+        if (debugRecords.length > 20) debugRecords.length = 20;
+        renderDebugList();
+    }
+
+    function renderDebugList() {
+        const list = $('debug-list');
+        if (!list) return;
+        if (!debugRecords.length) {
+            list.textContent = '尚无请求记录';
+            return;
+        }
+        const frag = document.createDocumentFragment();
+        for (const rec of debugRecords) {
+            const box = document.createElement('details');
+            box.className = 'fa-debug-item';
+            const sum = document.createElement('summary');
+            const previewText = rec.kind === 'TTS'
+                ? String(rec.body?.text || '').slice(0, 32)
+                : `提取 ${rec.segments?.length ?? 0} 段`;
+            const badge = rec.kind === 'TTS'
+                ? `[TTS${rec.cacheHit ? '·缓存' : ''}] ${rec.speaker || '默认'}`
+                : '[LLM]';
+            sum.textContent = `${rec.at} ${badge} · ${rec.model} · ${previewText}`;
+            const pre = document.createElement('pre');
+            const payloadObj = rec.kind === 'TTS'
+                ? { url: rec.url, cacheHit: rec.cacheHit, headers: rec.headers, body: rec.body }
+                : { url: rec.url, body: rec.body, rawResponse: rec.rawResponse, error: rec.error };
+            pre.textContent = redact(JSON.stringify(payloadObj, null, 2));
+            box.append(sum, pre);
+            frag.append(box);
+        }
+        list.replaceChildren(frag);
+    }
+
+    async function copyLatestDebug(kind) {
+        const rec = debugRecords.find(r => r.kind === kind);
+        if (!rec) throw new Error(`还没有 ${kind} 请求记录`);
+        const text = redact(JSON.stringify(rec.body, null, 2));
+        await navigator.clipboard.writeText(text);
+        log('INFO', `已复制最新 ${kind} 请求体到剪贴板`);
+    }
+
+    click('debug-copy-tts', () => copyLatestDebug('TTS'));
+    click('debug-copy-llm', () => copyLatestDebug('LLM'));
+    click('debug-clear', () => { debugRecords.length = 0; renderDebugList(); });
+    renderDebugList();
+
     async function api(action, input = {}, signal, update) {
-        if (action === 'tts') return synthesizeBrowser(input, ttsApiKey, browserStore, signal, update);
+        if (action === 'tts') return synthesizeBrowser(input, ttsApiKey, browserStore, signal, update, fetch, recordDebug);
         if (action === 'library') return browserStore.list();
         if (action === 'library/limit') return browserStore.setLimit(input.maxFiles);
         if (action === 'audio') {
@@ -458,6 +519,7 @@ export function mountApp({ version = '2.0.4', keepOpen = false, reload = () => {
                 settings,
                 llmApiKey,
                 signal: controller.signal,
+                onDebug: recordDebug,
             });
 
             if (controller.signal.aborted || !c.chat.includes(message)) return [];

@@ -3,17 +3,24 @@ import { cleanTextForAnalysis, normalizeSegments } from './core.mjs';
 const LANGUAGE_SPEC = Object.freeze({
     ja: {
         name: 'natural, colloquial spoken Japanese (like anime/galgame voice acting; write tricky or rare character names in hiragana/katakana)',
-        exampleText: '[sigh]あなたを責めてるわけじゃないよ。ただ知りたいだけなの……[crying]どうして、さよならの一言さえ言ってくれなかったの？',
+        s2Example: '[sigh]あなたを責めてるわけじゃないよ。ただ知りたいだけなの……[crying]どうして、さよならの一言さえ言ってくれなかったの？',
+        drama3Example: '[barely holding back tears, voice trembling]あなたを責めてるわけじゃないよ。[sigh]<soft>ただ知りたいだけなの……</soft>[choked up, crying quietly]どうして、<whisper>さよならの一言さえ言ってくれなかったの？</whisper>',
     },
     zh: {
         name: 'natural, colloquial spoken Mandarin Chinese',
-        exampleText: '[sigh]我没有怪你，我只是想知道，[crying]你为什么连告别都不肯说？',
+        s2Example: '[sigh]我没有怪你，我只是想知道，[crying]你为什么连告别都不肯说？',
+        drama3Example: '[barely holding back tears, voice trembling]我没有怪你。[sigh]<soft>我只是想知道……</soft>[choked up, crying quietly]你为什么，<whisper>连告别都不肯说？</whisper>',
     },
     en: {
         name: 'natural, colloquial spoken English',
-        exampleText: '[sigh]I don\'t blame you. I just want to know, [crying]why wouldn\'t you even say goodbye?',
+        s2Example: '[sigh]I don\'t blame you. I just want to know, [crying]why wouldn\'t you even say goodbye?',
+        drama3Example: '[barely holding back tears, voice trembling]I don\'t blame you. [sigh]<soft>I just want to know...</soft> [choked up, crying quietly]why wouldn\'t you <whisper>even say goodbye?</whisper>',
     },
 });
+
+export function isDrama3Engine(model = '') {
+    return /drama[-_ ]?3|s3[-_ ]?drama/i.test(String(model || '').trim());
+}
 
 export function buildCompletionsEndpoint(baseUrl, useProxy = true) {
     const raw = String(baseUrl || '').trim();
@@ -44,8 +51,9 @@ export function buildCompletionsEndpoint(baseUrl, useProxy = true) {
     };
 }
 
-export function buildAnalysisPrompt({ language = 'ja', knownSpeakers = [], charName = '', userName = '', ignoreUser = false, customPrompt = '' } = {}) {
+export function buildAnalysisPrompt({ language = 'ja', knownSpeakers = [], charName = '', userName = '', ignoreUser = false, ttsModel = 's2.1-pro-free', customPrompt = '' } = {}) {
     const spec = LANGUAGE_SPEC[language] || LANGUAGE_SPEC.ja;
+    const drama3 = isDrama3Engine(ttsModel);
     const speakerSet = [...new Set([charName, ...(ignoreUser ? [] : [userName]), ...knownSpeakers].map(s => String(s || '').trim()).filter(Boolean))];
     const speakerGuide = speakerSet.length
         ? `Known character names (ALWAYS reuse exact canonical names when they match; avoid generic pronouns like "她"/"他"/"she"/"he" if the speaker is identifiable): ${speakerSet.join(', ')}`
@@ -55,9 +63,32 @@ export function buildAnalysisPrompt({ language = 'ja', knownSpeakers = [], charN
         ? `- IGNORE USER DIALOGUE: Do NOT extract any dialogue or inner monologue spoken by the user/protagonist${userName ? ` (name: "${userName}")` : ''} or attributed to "你"/"我"/"User". Completely skip all user lines and only extract lines spoken by other characters.`
         : '';
 
+    const directionRules = drama3
+        ? [
+            `## Target Language & Drama 3 Voice Direction`,
+            `- Translate/adapt the dialogue in "text" into ${spec.name}. If already in the target language, preserve its natural spoken flow.`,
+            `- Output ONLY the spoken words, square-bracket directions/sound cues, and optional paired word-level tags. No narration, no speaker prefix, no parenthetical stage directions.`,
+            `- Plain-language performance directions in [...]: direct the voice actor naturally (emotion + physical delivery, e.g. [teasing, smiling lightly], [breathless, voice trembling], [choked up, crying quietly]). You may insert a new [...] mid-sentence when the emotional beat genuinely shifts.`,
+            `- Inline non-verbal cues in [...]: [sigh], [laughs], [chuckling], [panting], [cough], [crying] where supported by the scene.`,
+            `- Optional paired word-level tags to emphasize or soften specific phrases: <whisper>...</whisper>, <soft>...</soft>, <emphasis>...</emphasis>, <slow>...</slow>, <fast>...</fast>, <forceful>...</forceful>. Always properly close any paired tag you open.`,
+            `- Rely on natural punctuation (、。！？, . ! ?) for rhythm; avoid overusing ellipses (……) and avoid cluttering short lines with excessive directions.`,
+            `- Handle all fictional registers faithfully (including intense, dramatic, or explicit/NSFW dialogue) without omitting, summarizing, or softening spoken lines.`,
+        ]
+        : [
+            `## Target Language & Natural Pacing (FAS2 Sound Control)`,
+            `- Translate/adapt the dialogue in "text" into ${spec.name}. If already in the target language, preserve its natural spoken flow.`,
+            `- Output ONLY the spoken words and English square-bracket FAS2 tags in "text". No narration, no speaker prefix, no parenthetical stage directions.`,
+            `- Prioritize natural sentence rhythm: rely on natural punctuation (、。！？, . ! ?) for pacing and avoid overusing ellipses (……).`,
+            `- Do NOT use timing/speed tags ([slight pause], [long pause], [speaking fast], [speaking slowly]), as they disrupt natural Fish S2 prosody.`,
+            `- Keep tags minimal and restrained: use at most 1-2 simple standard tags per segment ONLY when strongly supported by the scene, and NEVER stack multiple tags consecutively.`,
+            `- Preferred standard tags: [breathing], [panting], [sigh], [sniffing], [laughter], [chuckling], [cough], [crying], [whispering], [shouting], [mumbling], [happy], [sad], [angry], [scared], [excited].`,
+            `- Handle all fictional registers faithfully (including intense, dramatic, or explicit/NSFW dialogue) without omitting, summarizing, or softening spoken lines.`,
+        ];
+
+    const exampleText = drama3 ? spec.drama3Example : spec.s2Example;
     const extra = String(customPrompt || '').trim();
     return [
-        `You are a voice-script extraction and directing engine for Fish Audio S2 TTS.`,
+        `You are a voice-script extraction and directing engine for Fish Audio ${drama3 ? 'Drama 3' : 'S2'} TTS.`,
         `Analyze the target story message and extract every eligible spoken line or explicit first-person inner monologue into a structured JSON script.`,
         ``,
         `## Extraction Rules`,
@@ -72,19 +103,12 @@ export function buildAnalysisPrompt({ language = 'ja', knownSpeakers = [], charN
         `## Anchor Rule`,
         `- "anchor" MUST be an exact, verbatim short substring copied from the target message (typically 8 to 30 characters from that spoken line, preserving original punctuation) so the UI can attach a play button right next to that line.`,
         ``,
-        `## Target Language & Natural Pacing (FAS2 Sound Control)`,
-        `- Translate/adapt the dialogue in "text" into ${spec.name}. If already in the target language, preserve its natural spoken flow.`,
-        `- Output ONLY the spoken words and English square-bracket FAS2 tags in "text". No narration, no speaker prefix, no parenthetical stage directions.`,
-        `- Prioritize natural sentence rhythm: rely on natural punctuation (、。！？, . ! ?) for pacing and avoid overusing ellipses (……).`,
-        `- Do NOT use timing/speed tags ([slight pause], [long pause], [speaking fast], [speaking slowly]), as they disrupt natural Fish S2 prosody.`,
-        `- Keep tags minimal and restrained: use at most 1-2 simple standard tags per segment ONLY when strongly supported by the scene, and NEVER stack multiple tags consecutively.`,
-        `- Preferred standard tags: [breathing], [panting], [sigh], [sniffing], [laughter], [chuckling], [cough], [crying], [whispering], [shouting], [mumbling], [happy], [sad], [angry], [scared], [excited].`,
-        `- Handle all fictional registers faithfully (including intense, dramatic, or explicit/NSFW dialogue) without omitting, summarizing, or softening spoken lines.`,
+        ...directionRules,
         extra ? `\n## Additional User Instructions\n${extra}` : '',
         ``,
         `## Output Format (STRICT JSON ONLY)`,
         `Return ONLY a valid JSON object matching this schema, with no markdown fences and no commentary:`,
-        `{"segments":[{"speaker":"林遥","anchor":"你为什么连告别都不肯说？","language":"${language}","text":"${spec.exampleText}"}]}`,
+        `{"segments":[{"speaker":"林遥","anchor":"你为什么连告别都不肯说？","language":"${language}","text":"${exampleText}"}]}`,
         `If there is no eligible dialogue in the target message, return: {"segments":[]}`,
     ].filter(Boolean).join('\n');
 }
@@ -180,6 +204,7 @@ export async function analyzeDialogue({
         charName,
         userName,
         ignoreUser: Boolean(settings.ignoreUser),
+        ttsModel: settings.model || 's2.1-pro-free',
         customPrompt: settings.llmCustomPrompt,
     });
     const userPrompt = buildUserPayload({ targetText: cleaned, contextMessages, targetSpeaker });

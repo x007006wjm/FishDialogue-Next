@@ -1,4 +1,4 @@
-import { analyzeDialogue, testLlmConnection } from './analyzer.mjs';
+import { analyzeDialogue, isDrama3Engine, testLlmConnection } from './analyzer.mjs';
 import { BrowserAudioStore, synthesizeBrowser } from './browser-audio.mjs';
 import { DEFAULTS, SUGGESTED_ENGINES, dialogueRecords, isBlocked, quickDigest, voiceFor } from './core.mjs';
 import { installInline } from './inline.mjs';
@@ -34,7 +34,7 @@ root.innerHTML = `
     <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
   </div>
   <div class="inline-drawer-content">
-    <small>版本 2.0.2 · 独立旁路 LLM 解析架构（无需世界书与正则）</small>
+    <small>版本 2.0.3 · 独立旁路 LLM 解析架构（自动适配 S2 / Drama 3 提示词）</small>
     <div class="fa-status" id="fa-status">就绪</div>
 
     <label class="checkbox_label"><input id="fa-auto-analyze" type="checkbox"> 新回复自动旁路解析台词</label>
@@ -423,7 +423,8 @@ async function analyzeMessageById(id, { force = false, autoSynthAfter = false } 
         : [];
 
     const start = performance.now();
-    log('INFO', `开始旁路解析第 ${id} 楼（模型：${settings.llmModel}，目标语言：${settings.language}）`);
+    const promptMode = isDrama3Engine(settings.model) ? 'Drama 3 导演模式' : 'S2 简洁标签模式';
+    log('INFO', `开始旁路解析第 ${id} 楼（模型：${settings.llmModel}，语言：${settings.language}，${promptMode}）`);
 
     try {
         const segments = await analyzeDialogue({
@@ -801,4 +802,4 @@ window.addEventListener('pagehide', () => {
     llmApiKey = '';
 });
 
-log('INFO', 'Fish 对话音声 Next 2.0.2 已加载；配置好旁路 LLM 与 Fish Key 即可使用。');
+log('INFO', 'Fish 对话音声 Next 2.0.3 已加载；配置好旁路 LLM 与 Fish Key 即可使用。');

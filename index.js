@@ -34,7 +34,7 @@ root.innerHTML = `
     <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
   </div>
   <div class="inline-drawer-content">
-    <small>版本 2.0.1 · 独立旁路 LLM 解析架构（无需世界书与正则）</small>
+    <small>版本 2.0.2 · 独立旁路 LLM 解析架构（无需世界书与正则）</small>
     <div class="fa-status" id="fa-status">就绪</div>
 
     <label class="checkbox_label"><input id="fa-auto-analyze" type="checkbox"> 新回复自动旁路解析台词</label>
@@ -81,6 +81,7 @@ root.innerHTML = `
       <label>自定义补充提示词（可选，例如口癖/语气偏好/特定角色称呼规则）
         <textarea id="fa-llm-prompt" class="text_pole" rows="2" placeholder="可选：补充给旁路模型的翻译或情绪标注指令"></textarea>
       </label>
+      <label class="checkbox_label"><input id="fa-ignore-user" type="checkbox"> 自动跳过当前 User 台词（抢话流专用，自动读取 Persona 名）</label>
       <label class="checkbox_label"><input id="fa-fallback" type="checkbox"> 未解析时兼容提取普通双引号（无情绪标签）</label>
     </details>
 
@@ -98,6 +99,18 @@ root.innerHTML = `
         <datalist id="fa-engine-list">${engineOptionsHtml}</datalist>
       </label>
       <label class="checkbox_label"><input id="fa-tts-proxy" type="checkbox"> Fish 请求走酒馆 CorsProxy（需 config.yaml 开启 enableCorsProxy: true）</label>
+      <label class="checkbox_label"><input id="fa-tts-normalize" type="checkbox"> 开启文本归一化（normalize，推荐开启以改善断句节奏）</label>
+      <div class="fa-row">
+        <label class="fa-flex-1">语速（0.5–2.0）
+          <input id="fa-tts-speed" type="number" min="0.5" max="2.0" step="0.05" class="text_pole">
+        </label>
+        <label class="fa-flex-1">切块长度（100–300）
+          <input id="fa-tts-chunk" type="number" min="100" max="300" step="10" class="text_pole">
+        </label>
+        <label class="fa-flex-1">韵律温度（0.1–1.0）
+          <input id="fa-tts-temp" type="number" min="0.1" max="1.0" step="0.05" class="text_pole">
+        </label>
+      </div>
     </details>
 
     <details open>
@@ -296,7 +309,7 @@ const queue = new SpeechQueue({
         inline?.schedule();
     },
     async synthesize(item, signal) {
-        if (isBlocked(item.speaker, settings)) throw new Error('该角色已屏蔽');
+        if (isBlocked(item.speaker, settings, ctx().name1)) throw new Error('该角色已屏蔽');
         if (item.libraryId) return api('audio', { id: item.libraryId }, signal);
         item.task ||= generator.submit(item);
         return generator.take(item.task, signal);
@@ -314,7 +327,7 @@ click('preview-default', () => {
 });
 
 async function synthesizeRaw(item, signal, update) {
-    if (isBlocked(item.speaker, settings)) throw new Error('该角色已屏蔽，不会向 API 发送对白');
+    if (isBlocked(item.speaker, settings, ctx().name1)) throw new Error('该角色已屏蔽，不会向 API 发送对白');
     if (item.messageRef) {
         const c = ctx();
         if (!c.chat.includes(item.messageRef)) throw new Error('消息已切换，取消生成');
@@ -341,6 +354,10 @@ async function synthesizeRaw(item, signal, update) {
         model: item.model,
         baseUrl: item.baseUrl,
         useProxy: settings.ttsUseProxy !== false,
+        normalize: settings.ttsNormalize !== false,
+        chunkLength: settings.ttsChunkLength,
+        speed: settings.ttsSpeed,
+        temperature: settings.ttsTemperature,
         link: item.link,
         jobId: globalThis.crypto?.randomUUID?.() || ctx().uuidv4(),
     };
@@ -478,7 +495,7 @@ function cancelAnalyzeById(id) {
 
 function buildItemsForMessage(id, message) {
     const records = dialogueRecords(message, settings, ctx().name2);
-    const allowed = records.filter(s => !isBlocked(s.speaker, settings));
+    const allowed = records.filter(s => !isBlocked(s.speaker, settings, ctx().name1));
     if (allowed.length !== records.length) {
         log('INFO', `角色屏蔽：跳过 ${records.length - allowed.length} 段`);
     }
@@ -531,8 +548,8 @@ function bind(id, name, type = 'text') {
                 : el.value.trim();
         settings[name] = value;
         save();
-        if (['baseUrl', 'model', 'defaultVoice', 'ttsUseProxy'].includes(name)) stopAll();
-        if (['blockEnabled', 'blockedNames', 'fallback'].includes(name)) {
+        if (['baseUrl', 'model', 'defaultVoice', 'ttsUseProxy', 'ttsNormalize', 'ttsSpeed', 'ttsChunkLength', 'ttsTemperature'].includes(name)) stopAll();
+        if (['blockEnabled', 'blockedNames', 'fallback', 'ignoreUser'].includes(name)) {
             stopAll();
             inline?.schedule();
         }
@@ -548,11 +565,16 @@ bind('language', 'language', 'select');
 bind('llm-ctx', 'llmContextCount', 'number');
 bind('llm-temp', 'llmTemperature', 'number');
 bind('llm-prompt', 'llmCustomPrompt');
+bind('ignore-user', 'ignoreUser', 'checkbox');
 bind('fallback', 'fallback', 'checkbox');
 
 bind('base', 'baseUrl');
 bind('model', 'model');
 bind('tts-proxy', 'ttsUseProxy', 'checkbox');
+bind('tts-normalize', 'ttsNormalize', 'checkbox');
+bind('tts-speed', 'ttsSpeed', 'number');
+bind('tts-chunk', 'ttsChunkLength', 'number');
+bind('tts-temp', 'ttsTemperature', 'number');
 bind('default', 'defaultVoice');
 bind('block-enabled', 'blockEnabled', 'checkbox');
 bind('block-names', 'blockedNames');
@@ -710,7 +732,7 @@ inline = installInline({
         if (!message) return;
         const records = dialogueRecords(message, settings, ctx().name2);
         const segment = records[ordinal];
-        if (!segment || isBlocked(segment.speaker, settings)) return;
+        if (!segment || isBlocked(segment.speaker, settings, ctx().name1)) return;
         const voice = voiceFor(segment, settings);
         if (!voice) throw new Error('请先填写默认音色或绑定角色音色 ID');
         enqueueSegments([{
@@ -779,4 +801,4 @@ window.addEventListener('pagehide', () => {
     llmApiKey = '';
 });
 
-log('INFO', 'Fish 对话音声 Next 2.0.0 已加载；配置好旁路 LLM 与 Fish Key 即可使用。');
+log('INFO', 'Fish 对话音声 Next 2.0.2 已加载；配置好旁路 LLM 与 Fish Key 即可使用。');

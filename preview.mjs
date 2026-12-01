@@ -14,6 +14,10 @@ export function defaultVoicePreview(settings) {
         model: settings.model,
         baseUrl: settings.baseUrl,
         useProxy: settings.ttsUseProxy !== false,
+        normalize: settings.ttsNormalize !== false,
+        chunkLength: settings.ttsChunkLength,
+        speed: settings.ttsSpeed,
+        temperature: settings.ttsTemperature,
         preview: true,
     };
 }

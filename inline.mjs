@@ -272,7 +272,7 @@ export function installInline({
                 const detail = control.querySelector('.fa-line-state');
                 if (!button || !replay || !detail) continue;
 
-                const muted = isBlocked(b.speaker, settings);
+                const muted = isBlocked(b.speaker, settings, c.name1);
                 const active = state.uiKey === `${id}:${b.block}`;
                 const p = progress(`${id}:${b.block}`);
 
@@ -342,7 +342,7 @@ export function installInline({
         const id = Number(element.getAttribute('mesid'));
         const ordinal = Number(control.dataset.faBlock);
         const b = recordsFor(context().chat?.[id])[ordinal];
-        if (!b?.valid || isBlocked(b.speaker, settings)) return;
+        if (!b?.valid || isBlocked(b.speaker, settings, context().name1)) return;
 
         const state = current();
         try {

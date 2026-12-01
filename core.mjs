@@ -3,6 +3,10 @@ export const DEFAULTS = Object.freeze({
     baseUrl: 'https://api.fish.audio',
     model: 's2.1-pro-free',
     ttsUseProxy: true,
+    ttsNormalize: true,
+    ttsSpeed: 1.0,
+    ttsChunkLength: 250,
+    ttsTemperature: 0.7,
     defaultVoice: '',
     voices: {},
     blockEnabled: false,
@@ -18,6 +22,7 @@ export const DEFAULTS = Object.freeze({
 
     // Workflow & behavior
     language: 'ja',
+    ignoreUser: true,
     autoAnalyze: true,
     autoSynthesize: false,
     fallback: false,
@@ -57,13 +62,21 @@ export function cleanTextForAnalysis(text) {
         .trim();
 }
 
-export function isBlocked(speaker, settings) {
+export function isBlocked(speaker, settings, userName = '') {
+    const cleanSpeaker = String(speaker || '').trim();
+    if (!cleanSpeaker) return false;
+    if (settings.ignoreUser) {
+        const userAliases = new Set(['user', '用户', '主角', '你', '我']);
+        const cleanUser = String(userName || '').trim();
+        if (cleanUser) userAliases.add(cleanUser.toLowerCase());
+        if (userAliases.has(cleanSpeaker.toLowerCase())) return true;
+    }
     if (!settings.blockEnabled) return false;
     const names = String(settings.blockedNames || '')
         .split(/[\n,，]/)
         .map(x => x.trim())
         .filter(Boolean);
-    return names.includes(String(speaker || '').trim());
+    return names.includes(cleanSpeaker);
 }
 
 export function quotes(text) {

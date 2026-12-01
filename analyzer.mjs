@@ -2,16 +2,16 @@ import { cleanTextForAnalysis, normalizeSegments } from './core.mjs';
 
 const LANGUAGE_SPEC = Object.freeze({
     ja: {
-        name: 'natural spoken Japanese',
-        exampleText: '[A restrained and hurt tone]あなたを責めてるわけじゃない……[slight pause]ただ知りたいの。[crying]どうして、さよならの一言さえ言ってくれなかったの？',
+        name: 'natural, colloquial spoken Japanese (like anime/galgame voice acting; write tricky or rare character names in hiragana/katakana)',
+        exampleText: '[sigh]あなたを責めてるわけじゃないよ。ただ知りたいだけなの……[crying]どうして、さよならの一言さえ言ってくれなかったの？',
     },
     zh: {
-        name: 'natural spoken Mandarin Chinese',
-        exampleText: '[A restrained and hurt tone]我没有怪你……[slight pause]我只是想知道，[crying]你为什么连告别都不肯说？',
+        name: 'natural, colloquial spoken Mandarin Chinese',
+        exampleText: '[sigh]我没有怪你，我只是想知道，[crying]你为什么连告别都不肯说？',
     },
     en: {
-        name: 'natural spoken English',
-        exampleText: '[A restrained and hurt tone]I don\'t blame you...[slight pause]I just want to know,[crying]why wouldn\'t you even say goodbye?',
+        name: 'natural, colloquial spoken English',
+        exampleText: '[sigh]I don\'t blame you. I just want to know, [crying]why wouldn\'t you even say goodbye?',
     },
 });
 
@@ -44,12 +44,16 @@ export function buildCompletionsEndpoint(baseUrl, useProxy = true) {
     };
 }
 
-export function buildAnalysisPrompt({ language = 'ja', knownSpeakers = [], charName = '', userName = '', customPrompt = '' } = {}) {
+export function buildAnalysisPrompt({ language = 'ja', knownSpeakers = [], charName = '', userName = '', ignoreUser = false, customPrompt = '' } = {}) {
     const spec = LANGUAGE_SPEC[language] || LANGUAGE_SPEC.ja;
-    const speakerSet = [...new Set([charName, userName, ...knownSpeakers].map(s => String(s || '').trim()).filter(Boolean))];
+    const speakerSet = [...new Set([charName, ...(ignoreUser ? [] : [userName]), ...knownSpeakers].map(s => String(s || '').trim()).filter(Boolean))];
     const speakerGuide = speakerSet.length
         ? `Known character names (ALWAYS reuse exact canonical names when they match; avoid generic pronouns like "她"/"他"/"she"/"he" if the speaker is identifiable): ${speakerSet.join(', ')}`
         : 'Use the exact canonical character name from the story; avoid generic pronouns when the speaker is identifiable.';
+
+    const userSkipRule = ignoreUser
+        ? `- IGNORE USER DIALOGUE: Do NOT extract any dialogue or inner monologue spoken by the user/protagonist${userName ? ` (name: "${userName}")` : ''} or attributed to "你"/"我"/"User". Completely skip all user lines and only extract lines spoken by other characters.`
+        : '';
 
     const extra = String(customPrompt || '').trim();
     return [
@@ -59,21 +63,22 @@ export function buildAnalysisPrompt({ language = 'ja', knownSpeakers = [], charN
         `## Extraction Rules`,
         `- Eligible: spoken dialogue, vocalized cries/moans/whispers, and explicit first-person inner monologue clearly attributed to a character.`,
         `- Not eligible: pure environmental description, third-person narration, actions, indirect speech, quoted titles/terms, or status/system UI blocks.`,
+        userSkipRule,
         `- Keep original chronological order.`,
         `- One segment belongs to ONE speaker only.`,
-        `- If the same speaker has multiple separate quotations inside the same narrative paragraph, merge them into ONE segment in order and insert [long pause] between separate quotations. Do NOT merge across different paragraphs or different speakers.`,
+        `- Do NOT merge separate quotations separated by narration; keep each spoken quotation as its own natural segment so the TTS keeps natural pacing.`,
         `- ${speakerGuide}`,
         ``,
         `## Anchor Rule`,
-        `- "anchor" MUST be an exact, verbatim short substring copied from the target message (typically 8 to 30 characters from that character's dialogue in that paragraph, preserving original punctuation) so the UI can attach a play button right next to that line.`,
-        `- If a segment merges multiple quotes in one paragraph, set "anchor" to the LAST quotation snippet of that paragraph.`,
+        `- "anchor" MUST be an exact, verbatim short substring copied from the target message (typically 8 to 30 characters from that spoken line, preserving original punctuation) so the UI can attach a play button right next to that line.`,
         ``,
-        `## Target Language & FAS2 Sound Control`,
-        `- Translate/adapt the dialogue in "text" into ${spec.name}. If already in the target language, preserve its wording and tone naturally.`,
+        `## Target Language & Natural Pacing (FAS2 Sound Control)`,
+        `- Translate/adapt the dialogue in "text" into ${spec.name}. If already in the target language, preserve its natural spoken flow.`,
         `- Output ONLY the spoken words and English square-bracket FAS2 tags in "text". No narration, no speaker prefix, no parenthetical stage directions.`,
-        `- Place each tag immediately BEFORE the phrase it affects. Only use tags supported by the scene. Maximum 10 tags per segment.`,
-        `- Standard tags: [breathing], [panting], [sigh], [sniffing], [clears throat], [laughter], [chuckling], [cough], [crying], [slight pause], [long pause], [speaking fast], [speaking slowly], [whispering], [shouting], [mumbling], [monotone], [pitch up], [pitch down], [singing], [happy], [sad], [angry], [scared], [excited].`,
-        `- Brief English acting directives are also allowed when helpful, e.g. [Trembling voice], [Cold and mocking tone], [Slurred speech], [A restrained and hurt tone].`,
+        `- Prioritize natural sentence rhythm: rely on natural punctuation (、。！？, . ! ?) for pacing and avoid overusing ellipses (……).`,
+        `- Do NOT use timing/speed tags ([slight pause], [long pause], [speaking fast], [speaking slowly]), as they disrupt natural Fish S2 prosody.`,
+        `- Keep tags minimal and restrained: use at most 1-2 simple standard tags per segment ONLY when strongly supported by the scene, and NEVER stack multiple tags consecutively.`,
+        `- Preferred standard tags: [breathing], [panting], [sigh], [sniffing], [laughter], [chuckling], [cough], [crying], [whispering], [shouting], [mumbling], [happy], [sad], [angry], [scared], [excited].`,
         `- Handle all fictional registers faithfully (including intense, dramatic, or explicit/NSFW dialogue) without omitting, summarizing, or softening spoken lines.`,
         extra ? `\n## Additional User Instructions\n${extra}` : '',
         ``,
@@ -174,6 +179,7 @@ export async function analyzeDialogue({
         knownSpeakers,
         charName,
         userName,
+        ignoreUser: Boolean(settings.ignoreUser),
         customPrompt: settings.llmCustomPrompt,
     });
     const userPrompt = buildUserPayload({ targetText: cleaned, contextMessages, targetSpeaker });

@@ -11,10 +11,18 @@ export function ttsRequest(input, apiKey) {
     if (/[\r\n]/.test(model)) throw Error('语音模型名称无效');
     const targetUrl = new URL('v1/tts', base).href;
     const useProxy = input.useProxy !== false;
+    const normalize = input.normalize !== false;
+    const chunkLength = Math.min(300, Math.max(100, Math.round(Number(input.chunkLength) || 250)));
+    const speed = Math.min(2.0, Math.max(0.5, Number(input.speed) || 1.0));
+    const temperature = Math.min(1.0, Math.max(0.1, Number(input.temperature) || 0.7));
     return {
         url: useProxy ? `/proxy/${targetUrl}` : targetUrl,
         baseUrl: base.href,
         model,
+        normalize,
+        chunkLength,
+        speed,
+        temperature,
         options: {
             method: 'POST',
             headers: {
@@ -27,6 +35,13 @@ export function ttsRequest(input, apiKey) {
                 reference_id: input.voice.trim(),
                 format: 'mp3',
                 latency: 'normal',
+                normalize,
+                chunk_length: chunkLength,
+                temperature,
+                prosody: {
+                    speed,
+                    volume: 0,
+                },
             }),
         },
     };
@@ -40,6 +55,10 @@ export async function audioKey(input) {
         input.language,
         input.speaker,
         input.text,
+        input.normalize ?? true,
+        input.chunkLength ?? 250,
+        input.speed ?? 1.0,
+        input.temperature ?? 0.7,
         input.link || null,
     ]);
     if (globalThis.crypto?.subtle) {
@@ -164,7 +183,16 @@ export function detectAudioType(bytes) {
 
 export async function synthesizeBrowser(input, key, store, signal, update = () => {}, fetcher = fetch) {
     const request = ttsRequest(input, key);
-    const normalized = { ...input, baseUrl: request.baseUrl, model: request.model, voice: input.voice.trim() };
+    const normalized = {
+        ...input,
+        baseUrl: request.baseUrl,
+        model: request.model,
+        voice: input.voice.trim(),
+        normalize: request.normalize,
+        chunkLength: request.chunkLength,
+        speed: request.speed,
+        temperature: request.temperature,
+    };
     const id = await audioKey(normalized);
     signal?.throwIfAborted();
     const cached = await store.read(id);

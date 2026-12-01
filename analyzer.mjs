@@ -3,18 +3,24 @@ import { cleanTextForAnalysis, normalizeSegments } from './core.mjs';
 const LANGUAGE_SPEC = Object.freeze({
     ja: {
         name: 'natural, colloquial anime/galgame spoken Japanese (write tricky or rare character names in hiragana/katakana; keep natural conversational openers like ふふ、ねえ……、はぁ…… where fitting)',
-        exampleNormal: '[chuckling]ふふ、やっとこっちを見てくれたんだね。[slight pause][whispering]そんなに画面ばかり見つめてると、嫉妬しちゃうよ？[sigh][A restrained and hurt tone]ねえ……本当は、もう少しだけそばにいてほしいんだけど……ダメかな？',
-        exampleIntense: '[panting]んっ……あっ、だめ、そこは敏感すぎるってば……[slight pause][Trembling voice]はぁ……ご主人様の指、奥まで当たって……[crying][whispering]もう無理……頭、真っ白になっちゃう……っ、[Slurred speech]壊れちゃうよぉ……',
+        cueLang: 'Japanese',
+        exampleNormal: '[chuckling]ふふ、やっとこっちを見てくれたんだね。[slight pause][whispering]そんなに画面ばかり見つめてると、嫉妬しちゃうよ？[sigh][少し寂しそうに、声を落として]ねえ……本当は、もう少しだけそばにいてほしいんだけど……ダメかな？',
+        exampleTeasing: '[くすっと笑って]それに、洗って乾いたストッキングも……[slight pause]他の服は綺麗に畳んでしまうのに、[whispering]私のだけは、いつも手つきがゆっくりで……[からかうように少し低く]じっと見つめたまま、ぼーっとしていますよね？[chuckling]ふふっ。',
+        exampleIntense: '[panting]んっ……あっ、だめ、そこは敏感すぎるってば……[slight pause][息を乱して震える声で]はぁ……ご主人様の指、奥まで当たって……[crying][whispering]もう無理……頭、真っ白になっちゃう……っ、[呂律が回らない感じで]壊れちゃうよぉ……',
     },
     zh: {
         name: 'natural, colloquial spoken Mandarin Chinese',
-        exampleNormal: '[chuckling]哼，忙了这么久，终于肯抬头看我一眼啦？[slight pause][whispering]靠过来一点嘛……[sigh][A restrained and hurt tone]其实我也没有怪你，只是……不想你一直把我晾在旁边而已。',
-        exampleIntense: '[panting]唔……啊、不行……别碰那里，太敏感了……[slight pause][Trembling voice]哈啊……主人的手……好烫……[crying][whispering]不要再欺负我了……[Slurred speech]真的要受不了了……',
+        cueLang: 'Chinese',
+        exampleNormal: '[chuckling]哼，忙了这么久，终于肯抬头看我一眼啦？[slight pause][whispering]靠过来一点嘛……[sigh][声音放软、带着点委屈]其实我也没有怪你，只是……不想你一直把我晾在旁边而已。',
+        exampleTeasing: '[轻笑一声]还有洗完晒干的连裤袜也是……[slight pause]别的衣服都是叠好就塞进抽屉，[whispering]偏偏叠我的那条时，动作慢吞吞的……[压低声音带着坏笑]盯着看半天都回不过神呢？[chuckling]哼哼。',
+        exampleIntense: '[panting]唔……啊、不行……别碰那里，太敏感了……[slight pause][喘着气、声音发颤]哈啊……主人的手……好烫……[crying][whispering]不要再欺负我了……[口齿不清地含糊着]真的要受不了了……',
     },
     en: {
         name: 'natural, colloquial spoken English',
-        exampleNormal: '[chuckling]Heh, you finally looked over at me. [slight pause][whispering]If you keep staring at that screen, I\'m going to get jealous, you know? [sigh][A restrained and hurt tone]Hey... I really just wanted you to stay by my side a little longer... is that too much to ask?',
-        exampleIntense: '[panting]Nnh... ah, no, that spot is way too sensitive... [slight pause][Trembling voice]Haa... your fingers are reaching so deep... [crying][whispering]I can\'t take it anymore... [Slurred speech]my mind is going completely blank...',
+        cueLang: 'English',
+        exampleNormal: '[chuckling]Heh, you finally looked over at me. [slight pause][whispering]If you keep staring at that screen, I\'m going to get jealous, you know? [sigh][voice softening, a little hurt]Hey... I really just wanted you to stay by my side a little longer... is that too much to ask?',
+        exampleTeasing: '[quiet amused laugh]And those freshly washed stockings too... [slight pause]You fold everything else neatly away, [whispering]yet with mine your fingers always slow down... [lowering voice, teasing]just staring at them in a daze, right? [chuckling]Heh.',
+        exampleIntense: '[panting]Nnh... ah, no, that spot is way too sensitive... [slight pause][breathless, voice trembling]Haa... your fingers are reaching so deep... [crying][whispering]I can\'t take it anymore... [slurred, losing focus]my mind is going completely blank...',
     },
 });
 
@@ -64,15 +70,16 @@ export function buildAnalysisPrompt({ language = 'ja', knownSpeakers = [], charN
         : '';
 
     const directionRules = [
-        `## Target Language & Voice Directing (High-Expressiveness, Open-Ended)`,
-        `- Translate/adapt the dialogue in "text" into ${spec.name}. Read the scene context deeply and direct every line like a top-tier anime/galgame voice director—authentic breath, natural cadence, subtle emotional progression, never stiff literal translation.`,
-        `- Output ONLY spoken words and English square-bracket [...] acoustic/acting tags in "text". Do NOT use XML/HTML tags (like <soft> or <emphasis>), narration, speaker prefixes, or non-acoustic meta labels (like [inner monologue]).`,
-        `- You have TWO open-ended directing tools—combine them freely based on your understanding of the character and subtext:`,
-        `  1. Acoustic sound/delivery triggers (e.g. [chuckling], [laughter], [sigh], [breathing], [panting], [crying], [whispering], [shouting], [slight pause]) to create real breath, vocal texture, and emotional beat turns.`,
-        `  2. Free-form concise acting directions (2–6 vivid English words you craft yourself for the exact mood, vocal warmth, tension, or smile—you are NOT restricted to any fixed list).`,
-        `- Never leave a line completely bare/flat: give every segment a fitting opening vocal direction or acoustic cue, and add natural mid-line cues/shifts whenever the emotion, warmth, or intimacy evolves.`,
-        `- Pair acoustic cues organically with natural spoken openers/interjections when fitting (e.g. [chuckling]ふふ、..., [sigh][A restrained and hurt tone]ねえ……, [panting]んっ……).`,
-        `- Long monologue pacing: if a single continuous quotation is very long (over ~80 characters), you may split it naturally at sentence boundaries into 2–3 well-paced segments (each with its own matching "anchor") so the TTS stays expressive without awkward internal chunking.`,
+        `## Target Language & Voice Directing (Fish Audio Official Best Practices)`,
+        `- Translate/adapt the dialogue in "text" into ${spec.name}. Align the spoken wording itself with the emotion (natural conversational particles, breathy hesitations, live anime/galgame voice-acting rhythm)—never stiff textbook translation.`,
+        `- Output ONLY spoken words and square-bracket [...] cues in "text". Do NOT use XML/HTML tags (like <soft> or <emphasis>), narration, speaker prefixes, or non-acoustic meta labels (like [inner monologue]).`,
+        `- STRICTLY BAN lazy "[... tone]" filler templates (NEVER write [Gentle tone], [Playful tone], [Thoughtful tone], [Cheerful tone], [Soft narrative tone], [Amused tone], [Calm tone], etc.—these are flat and lifeless).`,
+        `- Combine TWO vivid directing tools freely:`,
+        `  1. Direct acoustic/vocal triggers: [chuckling], [laughter], [sigh], [breathing], [panting], [crying], [whispering], [shouting], [slight pause].`,
+        `  2. Free-form physical/scene delivery cues written in ${spec.cueLang} (matching the script language, per Fish Audio best practices)—describe HOW the voice physically comes out (breath, smile, lowering voice, teasing edge, trembling, sighing) rather than abstract adjectives.`,
+        `- POSITION IS MEANING (CRITICAL): a [...] tag applies from the exact point it appears until the next tag. Do NOT just slap one tag at the start of a line and leave the rest flat! On any medium or longer line, insert mid-sentence cues right where the emotion, closeness, volume, or teasing beat shifts (e.g. dropping into [whispering] on an intimate phrase, adding [chuckling] or a quiet exhale at the punchline).`,
+        `- Never leave a line completely bare/flat: give every segment vivid acoustic life, pairing cues naturally with spoken interjections (ふふっ、ねえ……、んっ……、はぁ……) where fitting.`,
+        `- Long monologue pacing: if a single continuous quotation is very long (over ~80 characters), split it naturally at sentence boundaries into 2–3 well-paced segments (each with its own matching "anchor") so the TTS stays expressive without awkward internal chunking.`,
         `- Handle all fictional registers faithfully (including tender, playful, dramatic, or explicit/NSFW dialogue) without omitting, summarizing, or softening spoken lines.`,
     ];
 
@@ -96,9 +103,10 @@ export function buildAnalysisPrompt({ language = 'ja', knownSpeakers = [], charN
         ...directionRules,
         extra ? `\n## Additional User Instructions\n${extra}` : '',
         ``,
-        `## Style Examples`,
-        `- Emotional shift example: "${spec.exampleNormal}"`,
-        `- Intense / NSFW example: "${spec.exampleIntense}"`,
+        `## Style Examples (Notice mid-sentence shifts, acoustic cues, and zero "[... tone]" fillers)`,
+        `- Tender / emotional shift: "${spec.exampleNormal}"`,
+        `- Playful / teasing mid-sentence whisper: "${spec.exampleTeasing}"`,
+        `- Intense / NSFW: "${spec.exampleIntense}"`,
         ``,
         `## Output Format (STRICT JSON ONLY)`,
         `Return ONLY a valid JSON object matching this schema, with no markdown fences and no commentary:`,

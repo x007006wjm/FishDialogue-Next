@@ -90,14 +90,45 @@
 #fish-dialogue .fa-library-item small { display: block; }
 #fish-dialogue .fa-library-item { margin: 8px 0; justify-content: space-between; }
 
-.fa-error-dialog {
-    max-width: min(90vw, 520px);
-    color: var(--SmartThemeBodyColor, inherit);
-    background: var(--SmartThemeBlurTintColor, #333);
-    border: 1px solid;
-    border-radius: 8px;
+#fish-dialogue .fa-status-error { color: #e57373; font-weight: 600; }
+#fish-dialogue .fa-status-warn { color: #e2b86b; }
+
+#fa-toast-container {
+    position: fixed;
+    top: 16px;
+    right: 16px;
+    z-index: 99999;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-width: min(90vw, 420px);
+    pointer-events: none;
 }
-.fa-error-dialog p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.fa-toast {
+    pointer-events: auto;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 14px;
+    border-radius: 8px;
+    background: rgba(34, 24, 28, 0.94);
+    color: #fff;
+    border: 1px solid #e57373aa;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+    font-size: 13px;
+    line-height: 1.45;
+    word-break: break-word;
+}
+.fa-toast-close {
+    background: transparent !important;
+    border: 0 !important;
+    color: #ffb3b3 !important;
+    font-size: 16px;
+    line-height: 1;
+    padding: 0 4px;
+    cursor: pointer;
+}
 
 #fish-dialogue { width: 100%; min-width: 0; box-sizing: border-box; }
 #fish-dialogue > .inline-drawer { width: 100%; min-width: 0; }
@@ -105,8 +136,7 @@
 #fish-dialogue .inline-drawer-content { display: none; min-width: 0; overflow-x: auto; }
 #fish-dialogue button,
 #chat .fa-inline button,
-#chat .fa-bar-btn,
-.fa-error-dialog button {
+#chat .fa-bar-btn {
     writing-mode: horizontal-tb !important;
     text-orientation: mixed !important;
     width: auto !important;

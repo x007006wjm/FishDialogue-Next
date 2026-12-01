@@ -34,7 +34,7 @@ root.innerHTML = `
     <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
   </div>
   <div class="inline-drawer-content">
-    <small>版本 2.0.0 · 独立旁路 LLM 解析架构（无需世界书与正则）</small>
+    <small>版本 2.0.1 · 独立旁路 LLM 解析架构（无需世界书与正则）</small>
     <div class="fa-status" id="fa-status">就绪</div>
 
     <label class="checkbox_label"><input id="fa-auto-analyze" type="checkbox"> 新回复自动旁路解析台词</label>
@@ -170,7 +170,12 @@ function log(level, text) {
     logs.push(`${new Date().toISOString()} ${level} ${safe}`);
     if (logs.length > 300) logs.shift();
     $('logs').textContent = logs.join('\n');
-    if (level === 'ERROR' || level === 'WARN' || level === 'INFO') $('status').textContent = safe;
+    if (level === 'ERROR' || level === 'WARN' || level === 'INFO') {
+        const statusEl = $('status');
+        statusEl.textContent = safe;
+        statusEl.classList.toggle('fa-status-error', level === 'ERROR');
+        statusEl.classList.toggle('fa-status-warn', level === 'WARN');
+    }
     if (level === 'ERROR') showError(safe);
 }
 
@@ -180,20 +185,36 @@ function showError(message) {
     if (message === lastError && Date.now() - lastErrorAt < 4000) return;
     lastError = message;
     lastErrorAt = Date.now();
-    const dialog = document.createElement('dialog');
-    dialog.className = 'fa-error-dialog';
-    const title = document.createElement('h3');
-    title.textContent = 'Fish 对话音声 Next：出错了';
-    const body = document.createElement('p');
-    body.textContent = message;
+    // Use non-modal host toast so TauriTavern / drawer focus is never stolen or reset.
+    if (typeof globalThis.toastr?.error === 'function') {
+        globalThis.toastr.error(message, 'Fish 对话音声 Next', { timeOut: 6000 });
+        return;
+    }
+    let container = document.getElementById('fa-toast-container');
+    if (!container) {
+        container = document.createElement('div');
+        container.id = 'fa-toast-container';
+        document.body.append(container);
+    }
+    const toast = document.createElement('div');
+    toast.className = 'fa-toast';
+    toast.setAttribute('role', 'alert');
+    const text = document.createElement('span');
+    text.textContent = `Fish 对话音声 Next：${message}`;
     const close = document.createElement('button');
-    close.className = 'menu_button';
-    close.textContent = '关闭';
-    close.onclick = () => dialog.close();
-    dialog.append(title, body, close);
-    document.body.append(dialog);
-    dialog.addEventListener('close', () => dialog.remove(), { once: true });
-    dialog.showModal();
+    close.type = 'button';
+    close.className = 'fa-toast-close';
+    close.textContent = '×';
+    close.setAttribute('aria-label', '关闭提示');
+    const remove = () => toast.remove();
+    close.addEventListener('click', event => {
+        event.preventDefault();
+        event.stopPropagation();
+        remove();
+    });
+    toast.append(text, close);
+    container.append(toast);
+    setTimeout(remove, 6000);
 }
 
 function click(id, fn) {

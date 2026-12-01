@@ -2,19 +2,19 @@ import { cleanTextForAnalysis, normalizeSegments } from './core.mjs';
 
 const LANGUAGE_SPEC = Object.freeze({
     ja: {
-        name: 'natural, colloquial spoken Japanese (like anime/galgame voice acting; write tricky or rare character names in hiragana/katakana)',
-        s2Example: '[sigh]あなたを責めてるわけじゃないよ。ただ知りたいだけなの……[crying]どうして、さよならの一言さえ言ってくれなかったの？',
-        drama3Example: '[barely holding back tears, voice trembling]あなたを責めてるわけじゃないよ。[sigh]<soft>ただ知りたいだけなの……</soft>[choked up, crying quietly]どうして、<whisper>さよならの一言さえ言ってくれなかったの？</whisper>',
+        name: 'natural, colloquial anime/galgame spoken Japanese (write tricky or rare character names in hiragana/katakana; keep natural conversational openers like ふふ、ねえ……、はぁ…… where fitting)',
+        exampleNormal: '[chuckling]ふふ、やっとこっちを見てくれたんだね。[slight pause][whispering]そんなに画面ばかり見つめてると、嫉妬しちゃうよ？[sigh][A restrained and hurt tone]ねえ……本当は、もう少しだけそばにいてほしいんだけど……ダメかな？',
+        exampleIntense: '[panting]んっ……あっ、だめ、そこは敏感すぎるってば……[slight pause][Trembling voice]はぁ……ご主人様の指、奥まで当たって……[crying][whispering]もう無理……頭、真っ白になっちゃう……っ、[Slurred speech]壊れちゃうよぉ……',
     },
     zh: {
         name: 'natural, colloquial spoken Mandarin Chinese',
-        s2Example: '[sigh]我没有怪你，我只是想知道，[crying]你为什么连告别都不肯说？',
-        drama3Example: '[barely holding back tears, voice trembling]我没有怪你。[sigh]<soft>我只是想知道……</soft>[choked up, crying quietly]你为什么，<whisper>连告别都不肯说？</whisper>',
+        exampleNormal: '[chuckling]哼，忙了这么久，终于肯抬头看我一眼啦？[slight pause][whispering]靠过来一点嘛……[sigh][A restrained and hurt tone]其实我也没有怪你，只是……不想你一直把我晾在旁边而已。',
+        exampleIntense: '[panting]唔……啊、不行……别碰那里，太敏感了……[slight pause][Trembling voice]哈啊……主人的手……好烫……[crying][whispering]不要再欺负我了……[Slurred speech]真的要受不了了……',
     },
     en: {
         name: 'natural, colloquial spoken English',
-        s2Example: '[sigh]I don\'t blame you. I just want to know, [crying]why wouldn\'t you even say goodbye?',
-        drama3Example: '[barely holding back tears, voice trembling]I don\'t blame you. [sigh]<soft>I just want to know...</soft> [choked up, crying quietly]why wouldn\'t you <whisper>even say goodbye?</whisper>',
+        exampleNormal: '[chuckling]Heh, you finally looked over at me. [slight pause][whispering]If you keep staring at that screen, I\'m going to get jealous, you know? [sigh][A restrained and hurt tone]Hey... I really just wanted you to stay by my side a little longer... is that too much to ask?',
+        exampleIntense: '[panting]Nnh... ah, no, that spot is way too sensitive... [slight pause][Trembling voice]Haa... your fingers are reaching so deep... [crying][whispering]I can\'t take it anymore... [Slurred speech]my mind is going completely blank...',
     },
 });
 
@@ -63,36 +63,24 @@ export function buildAnalysisPrompt({ language = 'ja', knownSpeakers = [], charN
         ? `- IGNORE USER DIALOGUE: Do NOT extract any dialogue or inner monologue spoken by the user/protagonist${userName ? ` (name: "${userName}")` : ''} or attributed to "你"/"我"/"User". Completely skip all user lines and only extract lines spoken by other characters.`
         : '';
 
-    const directionRules = drama3
-        ? [
-            `## Target Language & Drama 3 Voice Direction (CRITICAL FOR EXPRESSIVENESS)`,
-            `- Translate/adapt the dialogue in "text" into ${spec.name}. Preserve the character's persona and register, but make every line sound like live anime/galgame voice acting (natural breath, cadence, conversational particles) rather than stiff literal translation.`,
-            `- Output ONLY the spoken words, square-bracket acting directions/sound cues, and paired word-level tags. No narration, no speaker prefix, no parenthetical stage directions.`,
-            `- Write VIVID, PHYSICAL voice-acting directions inside [...] (how the voice actually sounds: breathiness, tension, speed, vocal weight, smiling/scoffing edge), NOT dry abstract dictionary adjectives.`,
-            `  * BAD (flat, lifeless): [aloof, matter-of-fact], [composed, pointed], [suspicious, inner monologue], [cool, indifferent]`,
-            `  * GOOD (alive, playable by TTS): [cool clipped voice, keeping a sharp edge], [dry quiet scoff, speaking with thinly veiled sarcasm], [voice softening unexpectedly, a gentle exhale], [low stern warning, leaning in slightly], [breathless and flustered, voice trembling]`,
-            `- NEVER write meta/non-acoustic labels like "inner monologue", "narration", or plot summaries inside [...].`,
-            `- Dynamic contrast makes Drama 3 shine: on medium or longer lines where the emotional beat shifts, insert a mid-sentence [...] shift or a natural vocal cue ([sigh], [chuckling], [laughs], [breathing], [panting], [crying]) right where the beat turns.`,
-            `- Actively use paired word-level tags to create vocal dynamics and contrast when fitting: <whisper>...</whisper>, <soft>...</soft>, <emphasis>...</emphasis>, <slow>...</slow>, <fast>...</fast>, <forceful>...</forceful>. Always close every paired tag you open.`,
-            `- Rely on natural punctuation (、。！？, . ! ?) for rhythm; avoid overusing ellipses (……).`,
-            `- Handle all fictional registers faithfully (including intense, dramatic, or explicit/NSFW dialogue) without omitting, summarizing, or softening spoken lines.`,
-        ]
-        : [
-            `## Target Language & Natural Pacing (FAS2 Sound Control)`,
-            `- Translate/adapt the dialogue in "text" into ${spec.name}. If already in the target language, preserve its natural spoken flow.`,
-            `- Output ONLY the spoken words and English square-bracket FAS2 tags in "text". No narration, no speaker prefix, no parenthetical stage directions.`,
-            `- Prioritize natural sentence rhythm: rely on natural punctuation (、。！？, . ! ?) for pacing and avoid overusing ellipses (……).`,
-            `- Do NOT use timing/speed tags ([slight pause], [long pause], [speaking fast], [speaking slowly]), as they disrupt natural Fish S2 prosody.`,
-            `- Keep tags minimal and restrained: use at most 1-2 simple standard tags per segment ONLY when strongly supported by the scene, and NEVER stack multiple tags consecutively.`,
-            `- Preferred standard tags: [breathing], [panting], [sigh], [sniffing], [laughter], [chuckling], [cough], [crying], [whispering], [shouting], [mumbling], [happy], [sad], [angry], [scared], [excited].`,
-            `- NEVER write meta labels like "inner monologue" inside [...].`,
-            `- Handle all fictional registers faithfully (including intense, dramatic, or explicit/NSFW dialogue) without omitting, summarizing, or softening spoken lines.`,
-        ];
+    const directionRules = [
+        `## Target Language & Acoustic Sound Control (High-Expressiveness Style)`,
+        `- Translate/adapt the dialogue in "text" into ${spec.name}. Make it sound like live voice acting with genuine breath, cadence, and emotional shifts rather than stiff textbook translation.`,
+        `- Output ONLY the spoken words and English square-bracket acoustic/acting tags in "text". Do NOT use XML/HTML tags like <soft> or <emphasis>, no narration, no speaker prefix, no parenthetical stage directions.`,
+        `- Place each [...] tag immediately BEFORE the phrase it affects. Insert a new tag (and optionally [slight pause] right before a sharp emotional turn) when the vocal delivery genuinely shifts mid-line.`,
+        `- Prefer vivid ACOUSTIC / VOCAL DELIVERY tags over dry abstract adjectives:`,
+        `  * Breath & vocal reactions: [chuckling], [laughter], [sigh], [breathing], [panting], [sniffing], [cough], [crying]`,
+        `  * Delivery & vocal state: [whispering], [shouting], [mumbling], [slight pause]`,
+        `  * Concise physical acting directives (only when clearly fitting the scene): [A restrained and hurt tone], [Trembling voice], [Cold and mocking tone], [Force a smile], [Slurred speech], [A tired and numb tone], [Soft teasing tone]`,
+        `  * AVOID lifeless/generic dictionary adjectives like [cheerful], [aloof], [matter-of-fact], [composed], [pointed], and NEVER write meta labels like [inner monologue].`,
+        `- Pair acoustic cues naturally with spoken interjections when fitting (e.g. [chuckling]ふふ、..., [sigh][A restrained and hurt tone]ねえ……, [panting]んっ……).`,
+        `- Keep tags well-paced: typically 1–3 tags for short lines, up to 5–6 for longer multi-beat emotional lines; never spam random tags without narrative basis.`,
+        `- Handle all fictional registers faithfully (including intense, dramatic, or explicit/NSFW dialogue) without omitting, summarizing, or softening spoken lines.`,
+    ];
 
-    const exampleText = drama3 ? spec.drama3Example : spec.s2Example;
     const extra = String(customPrompt || '').trim();
     return [
-        `You are a voice-script extraction and directing engine for Fish Audio ${drama3 ? 'Drama 3' : 'S2'} TTS.`,
+        `You are a voice-script extraction and directing engine for Fish Audio (${drama3 ? 'Drama 3' : 'S2'}) TTS.`,
         `Analyze the target story message and extract every eligible quoted spoken line into a structured JSON script.`,
         ``,
         `## Extraction Rules`,
@@ -110,9 +98,13 @@ export function buildAnalysisPrompt({ language = 'ja', knownSpeakers = [], charN
         ...directionRules,
         extra ? `\n## Additional User Instructions\n${extra}` : '',
         ``,
+        `## Style Examples`,
+        `- Emotional shift example: "${spec.exampleNormal}"`,
+        `- Intense / NSFW example: "${spec.exampleIntense}"`,
+        ``,
         `## Output Format (STRICT JSON ONLY)`,
         `Return ONLY a valid JSON object matching this schema, with no markdown fences and no commentary:`,
-        `{"segments":[{"speaker":"林遥","anchor":"你为什么连告别都不肯说？","language":"${language}","text":"${exampleText}"}]}`,
+        `{"segments":[{"speaker":"林遥","anchor":"其实我也没有怪你","language":"${language}","text":"${spec.exampleNormal}"}]}`,
         `If there is no eligible dialogue in the target message, return: {"segments":[]}`,
     ].filter(Boolean).join('\n');
 }

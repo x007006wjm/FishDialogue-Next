@@ -11,18 +11,48 @@ export function ttsRequest(input, apiKey) {
     if (/[\r\n]/.test(model)) throw Error('语音模型名称无效');
     const targetUrl = new URL('v1/tts', base).href;
     const useProxy = input.useProxy !== false;
-    const normalize = input.normalize !== false;
-    const chunkLength = Math.min(300, Math.max(100, Math.round(Number(input.chunkLength) || 250)));
+    const format = ['mp3', 'wav', 'opus'].includes(input.format) ? input.format : 'mp3';
+    const mp3Bitrate = [64, 128, 192].includes(Number(input.mp3Bitrate)) ? Number(input.mp3Bitrate) : 192;
+    const latency = input.latency === 'normal' ? 'normal' : 'balanced';
+    const normalize = Boolean(input.normalize);
+    const advancedOverride = Boolean(input.advancedOverride);
     const speed = Math.min(2.0, Math.max(0.5, Number(input.speed) || 1.0));
+    const chunkLength = Math.min(300, Math.max(100, Math.round(Number(input.chunkLength) || 200)));
     const temperature = Math.min(1.0, Math.max(0.1, Number(input.temperature) || 0.7));
+    const topP = Math.min(1.0, Math.max(0.1, Number(input.topP) || 0.7));
+
+    // Align 1:1 with official Fish Audio web console payload:
+    // keep body clean so Drama 3 / S2 uses Fish Audio's tuned server defaults unless explicitly overridden.
+    const bodyObj = {
+        text: input.text,
+        reference_id: input.voice.trim(),
+        format,
+        latency,
+        normalize,
+    };
+    if (format === 'mp3') bodyObj.mp3_bitrate = mp3Bitrate;
+    if (Math.abs(speed - 1.0) > 0.001) {
+        bodyObj.prosody = { speed, volume: 0 };
+    }
+    if (advancedOverride) {
+        bodyObj.chunk_length = chunkLength;
+        bodyObj.temperature = temperature;
+        bodyObj.top_p = topP;
+    }
+
     return {
         url: useProxy ? `/proxy/${targetUrl}` : targetUrl,
         baseUrl: base.href,
         model,
+        format,
+        mp3Bitrate,
+        latency,
         normalize,
+        advancedOverride,
         chunkLength,
         speed,
         temperature,
+        topP,
         options: {
             method: 'POST',
             headers: {
@@ -30,19 +60,7 @@ export function ttsRequest(input, apiKey) {
                 model,
                 'Content-Type': 'application/json',
             },
-            body: JSON.stringify({
-                text: input.text,
-                reference_id: input.voice.trim(),
-                format: 'mp3',
-                latency: 'normal',
-                normalize,
-                chunk_length: chunkLength,
-                temperature,
-                prosody: {
-                    speed,
-                    volume: 0,
-                },
-            }),
+            body: JSON.stringify(bodyObj),
         },
     };
 }
@@ -55,10 +73,15 @@ export async function audioKey(input) {
         input.language,
         input.speaker,
         input.text,
-        input.normalize ?? true,
-        input.chunkLength ?? 250,
+        input.format || 'mp3',
+        input.mp3Bitrate || 192,
+        input.latency || 'balanced',
+        Boolean(input.normalize),
+        Boolean(input.advancedOverride),
         input.speed ?? 1.0,
-        input.temperature ?? 0.7,
+        input.advancedOverride ? (input.chunkLength ?? 200) : null,
+        input.advancedOverride ? (input.temperature ?? 0.7) : null,
+        input.advancedOverride ? (input.topP ?? 0.7) : null,
         input.link || null,
     ]);
     if (globalThis.crypto?.subtle) {
@@ -188,10 +211,15 @@ export async function synthesizeBrowser(input, key, store, signal, update = () =
         baseUrl: request.baseUrl,
         model: request.model,
         voice: input.voice.trim(),
+        format: request.format,
+        mp3Bitrate: request.mp3Bitrate,
+        latency: request.latency,
         normalize: request.normalize,
+        advancedOverride: request.advancedOverride,
         chunkLength: request.chunkLength,
         speed: request.speed,
         temperature: request.temperature,
+        topP: request.topP,
     };
     const debugBody = JSON.parse(request.options.body);
     const debugHeaders = { ...request.options.headers, Authorization: 'Bearer [REDACTED]' };

@@ -1,12 +1,17 @@
 export const DEFAULTS = Object.freeze({
-    // Fish Audio TTS
+    // Fish Audio TTS (aligned 1:1 with official Fish Audio console defaults)
     baseUrl: 'https://api.fish.audio',
     model: 's2.1-pro-free',
     ttsUseProxy: true,
-    ttsNormalize: true,
+    ttsFormat: 'mp3',
+    ttsBitrate: 192,
+    ttsLatency: 'balanced',
+    ttsNormalize: false,
+    ttsAdvancedOverride: false,
     ttsSpeed: 1.0,
-    ttsChunkLength: 250,
+    ttsChunkLength: 200,
     ttsTemperature: 0.7,
+    ttsTopP: 0.7,
     defaultVoice: '',
     voices: {},
     blockEnabled: false,

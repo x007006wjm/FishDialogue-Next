@@ -57,11 +57,50 @@ export function buildCompletionsEndpoint(baseUrl, useProxy = true) {
     };
 }
 
-export function buildDefaultSystemPromptTemplate({ language = 'ja', ttsModel = 's2.1-pro-free' } = {}) {
+export function buildDefaultSystemPromptTemplate({ language = 'ja', ttsModel = 's2.1-pro-free', preset = 'auto' } = {}) {
     const spec = LANGUAGE_SPEC[language] || LANGUAGE_SPEC.ja;
-    const drama3 = isDrama3Engine(ttsModel);
+    const useDrama3Asmr = preset === 'drama3-asmr' || (preset === 'auto' && isDrama3Engine(ttsModel));
+
+    if (useDrama3Asmr) {
+        return [
+            `You are an elite audio-drama & ASMR voice director for Fish Audio Drama 3 TTS.`,
+            `Extract every eligible quoted spoken line from the target message into a JSON script engineered to unlock Drama 3's full acoustic, spatial, and emotional realism.`,
+            ``,
+            `## Extraction Rules`,
+            `- Eligible: direct spoken dialogue in quotation marks (“...” / "..." / 「...」 / 『...』) or unmistakable vocalized whispers/breaths/cries.`,
+            `- Not eligible: unquoted third-person thoughts/narration, environment descriptions, actions, indirect speech, CoT notes, or UI/status blocks.`,
+            `{{user_skip_rule}}`,
+            `- Keep chronological order. One segment = ONE speaker only.`,
+            `- Do NOT merge separate quotations across narration. If a single continuous quotation exceeds ~80 characters, split it naturally at sentence boundaries into 2–3 segments (each with its own matching "anchor").`,
+            `- {{speaker_guide}}`,
+            ``,
+            `## Anchor Rule`,
+            `- "anchor" MUST be an exact, verbatim short substring (8–30 chars) from that spoken line in the target message so the UI can place the play button next to it.`,
+            ``,
+            `## Drama 3 Full-Power Directing (ASMR, Spatial Proximity & Micro-Acoustics)`,
+            `- Translate/adapt "text" into ${spec.name}.`,
+            `- NEVER write flat "[... tone]" fillers ([Gentle tone], [Playful tone], [Cheerful tone], [Thoughtful tone], [Calm tone], etc.) or meta labels like [inner monologue].`,
+            `- Direct Drama 3 across FOUR rich dimensions using [...] right where each effect starts:`,
+            `  1. **Spatial / Mic Proximity (ASMR feel)**: whenever the scene is intimate, secretive, teasing up close, or quiet, actively use proximity cues like [ASMR style, close to the ear], [whispering softly, close-mic], [leaning in close, warm breathy voice], [soft intimate voice, right beside the ear].`,
+            `  2. **Micro-Breaths & Non-Verbal Acoustics**: weave real vocal physics at natural beat points: [soft exhale], [shaky breath], [sharp intake of breath], [sigh], [chuckling], [quiet giggle], [panting], [crying], [pause].`,
+            `  3. **Dynamic Physical Acting**: describe HOW the voice physically comes out in natural language (e.g. [barely holding it together, forcing a smile], [voice dropping low with playful teasing], [flustered and breathless, voice trembling]).`,
+            `  4. **Mid-Sentence Shifts & Scoped Word Tags**: Drama 3 shines on contrast! Shift [...] mid-sentence when mood or distance changes, and use paired tags <whisper>...</whisper>, <soft>...</soft>, <slow>...</slow>, <emphasis>...</emphasis> ONLY around short key phrases (2–6 words, NEVER wrap a whole sentence) to create goosebump-inducing contrast.`,
+            `- Handle all fictional registers faithfully (tender, ASMR, teasing, dramatic, or explicit/NSFW) without softening, omitting, or sanitizing spoken lines.`,
+            ``,
+            `## Reference Examples (Drama 3 Benchmark)`,
+            `- Intimate / ASMR teasing: "[ASMR style, whispering close to the ear, warm breathy voice]ねぇ、お兄様……[soft exhale]そんなに顔を赤くして、どうしたんですか？[quiet giggle]ふふっ……[leaning even closer]<whisper>さっきから、私のストッキングばかり見ていたの、ちゃんと知っていますよ？</whisper>"`,
+            `- Emotional turn: "[chuckling]ふふ、やっとこっちを見てくれたんだね。[pause][leaning in softly, close-mic]<whisper>そんなに画面ばかり見つめてると、嫉妬しちゃうよ？</whisper>[sigh][voice softening, barely holding back hurt]ねえ……本当は、<soft>もう少しだけそばにいてほしいんだけど</soft>……ダメかな？"`,
+            `- Intense / NSFW: "[panting, close-mic]んっ……あっ、だめ、そこは敏感すぎるってば……[shaky breath][breathless, voice trembling]はぁ……ご主人様の指、奥まで当たって……[crying]<whisper>もう無理……頭、真っ白になっちゃう……っ、</whisper>[slurred, losing focus]<slow>壊れちゃうよぉ……</slow>"`,
+            ``,
+            `## Output Format (STRICT JSON ONLY)`,
+            `Return ONLY valid JSON with no markdown fences and no commentary:`,
+            `{"segments":[{"speaker":"林遥","anchor":"原文台词片段","language":"{{language}}","text":"[chuckling]ふふ、やっとこっちを見てくれたんだね。"}]}`,
+            `If no eligible dialogue exists, return: {"segments":[]}`,
+        ].join('\n');
+    }
+
     return [
-        `You are a voice-script extraction and directing engine for Fish Audio (${drama3 ? 'Drama 3' : 'S2'}) TTS.`,
+        `You are a voice-script extraction and directing engine for Fish Audio S2 TTS.`,
         `Analyze the target story message and extract every eligible quoted spoken line into a structured JSON script.`,
         ``,
         `## Extraction Rules`,
@@ -83,7 +122,7 @@ export function buildDefaultSystemPromptTemplate({ language = 'ja', ttsModel = '
         `- Combine TWO vivid directing tools freely:`,
         `  1. Direct acoustic/vocal triggers: [chuckling], [laughter], [sigh], [breathing], [panting], [crying], [whispering], [shouting], [slight pause].`,
         `  2. Free-form physical/scene delivery cues written in ${spec.cueLang} (matching the script language, per Fish Audio best practices)—describe HOW the voice physically comes out (breath, smile, lowering voice, teasing edge, trembling, sighing) rather than abstract adjectives.`,
-        `- POSITION IS MEANING (CRITICAL): a [...] tag applies from the exact point it appears until the next tag. Do NOT just slap one tag at the start of a line and leave the rest flat! On any medium or longer line, insert mid-sentence cues right where the emotion, closeness, volume, or teasing beat shifts (e.g. dropping into [whispering] on an intimate phrase, adding [chuckling] or a quiet exhale at the punchline).`,
+        `- POSITION IS MEANING (CRITICAL): a [...] tag applies from the exact point it appears until the next tag. Do NOT just slap one tag at the start of a line and leave the rest flat! On any medium or longer line, insert mid-sentence cues right where the emotion, closeness, volume, or teasing beat shifts.`,
         `- Never leave a line completely bare/flat: give every segment vivid acoustic life, pairing cues naturally with spoken interjections (ふふっ、ねえ……、んっ……、はぁ……) where fitting.`,
         `- Long monologue pacing: if a single continuous quotation is very long (over ~80 characters), split it naturally at sentence boundaries into 2–3 well-paced segments (each with its own matching "anchor") so the TTS stays expressive without awkward internal chunking.`,
         `- Handle all fictional registers faithfully (including tender, playful, dramatic, or explicit/NSFW dialogue) without omitting, summarizing, or softening spoken lines.`,

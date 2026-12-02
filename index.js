@@ -5,7 +5,6 @@ let reloading = false;
 
 function refreshStylesheet(tag) {
     const cssUrl = new URL(`./style.css?v=${tag}`, import.meta.url).href;
-    // Remove host-injected static style link if present so updated CSS takes full precedence.
     for (const link of document.querySelectorAll('link[rel="stylesheet"]')) {
         if (link.id !== STYLE_LINK_ID && /FishDialogue-Next\/style\.css(?:\?|$)/i.test(link.href)) {
             link.remove();
@@ -29,25 +28,24 @@ async function fetchVersion(tag) {
             if (manifest?.version) return String(manifest.version);
         }
     } catch {}
-    return '2.0.4';
+    return '2.2.0';
 }
 
-async function boot({ keepOpen = false } = {}) {
+async function boot({ keepOpen = false, activeTab = 'dashboard' } = {}) {
     if (reloading) return;
     reloading = true;
     try {
-        const prevRoot = document.getElementById('fish-dialogue');
-        const wasOpen = keepOpen || Boolean(
-            prevRoot?.querySelector('.inline-drawer-content')?.style?.display === 'block'
-            || prevRoot?.querySelector('.inline-drawer-icon')?.classList.contains('up'),
-        );
+        const prevStudio = document.getElementById('fa-studio-backdrop');
+        const wasStudioOpen = keepOpen || Boolean(prevStudio && !prevStudio.hidden);
+        const prevTab = prevStudio?.querySelector('.fa-tab-btn.is-active')?.dataset?.tab || activeTab;
 
         if (typeof currentDispose === 'function') {
             try { currentDispose(); } catch (e) { console.warn('[FishDialogue-Next] dispose error:', e); }
             currentDispose = null;
         }
-        // Clean up any leftover DOM node from an older pre-hot-reload version.
         document.getElementById('fish-dialogue')?.remove();
+        document.getElementById('fa-studio-backdrop')?.remove();
+        document.getElementById('fa-wand-item')?.remove();
 
         const tag = String(Date.now());
         refreshStylesheet(tag);
@@ -76,8 +74,9 @@ async function boot({ keepOpen = false } = {}) {
 
         currentDispose = appMod.mountApp({
             version,
-            keepOpen: wasOpen,
-            reload: () => boot({ keepOpen: true }),
+            openStudioOnMount: wasStudioOpen,
+            initialTab: prevTab,
+            reload: opts => boot({ keepOpen: true, ...opts }),
             modules: { core, analyzer, browserAudio, inlineMod, player, preview, synthesis },
         });
     } finally {

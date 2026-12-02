@@ -1,4 +1,10 @@
-export function mountApp({ version = '2.0.4', keepOpen = false, reload = () => {}, modules }) {
+export function mountApp({
+    version = '2.2.0',
+    openStudioOnMount = false,
+    initialTab = 'dashboard',
+    reload = () => {},
+    modules,
+}) {
     const {
         analyzer: { analyzeDialogue, buildDefaultSystemPromptTemplate, isDrama3Engine, testLlmConnection },
         browserAudio: { BrowserAudioStore, synthesizeBrowser },
@@ -11,7 +17,18 @@ export function mountApp({ version = '2.0.4', keepOpen = false, reload = () => {
 
     const ctx = () => SillyTavern.getContext();
     const KEY = 'fish_dialogue_next_v2';
-    const settings = ctx().extensionSettings[KEY] = { ...structuredClone(DEFAULTS), ...ctx().extensionSettings[KEY] };
+    const storedRaw = ctx().extensionSettings[KEY] || {};
+    const settings = ctx().extensionSettings[KEY] = { ...structuredClone(DEFAULTS), ...storedRaw };
+
+    // One-time migration to v2.2.0 console-aligned defaults (normalize: false, latency: balanced, no forced advanced override).
+    if ((settings.schemaVersion || 0) < 220) {
+        settings.ttsNormalize = false;
+        settings.ttsLatency = 'balanced';
+        settings.ttsAdvancedOverride = false;
+        settings.ttsBitrate ||= 192;
+        settings.ttsFormat ||= 'mp3';
+        settings.schemaVersion = 220;
+    }
     settings.browserLibraryId ||= crypto.randomUUID();
     ctx().saveSettingsDebounced();
 
@@ -30,191 +47,433 @@ export function mountApp({ version = '2.0.4', keepOpen = false, reload = () => {
 
     const engineOptionsHtml = SUGGESTED_ENGINES.map(m => `<option value="${m}">`).join('');
 
-    const root = document.createElement('section');
-    root.id = 'fish-dialogue';
-    root.innerHTML = `
-<div class="inline-drawer">
-  <div class="inline-drawer-toggle inline-drawer-header" role="button" tabindex="0">
-    <b>Fish 对话音声 Next</b>
-    <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
+    // --- 1. Minimal launcher card in Extensions Settings (zero bloat) ---
+    const extCard = document.createElement('section');
+    extCard.id = 'fish-dialogue';
+    extCard.innerHTML = `
+<div class="fa-ext-mini">
+  <div class="fa-ext-mini-head">
+    <span class="fa-ext-title"><i class="fa-solid fa-headphones"></i> Fish 对话音声 Next</span>
+    <span class="fa-pill">v${version}</span>
   </div>
-  <div class="inline-drawer-content">
-    <div class="fa-row fa-header-meta">
-      <small>版本 ${version} · 自动适配 S2 / Drama 3</small>
-      <button id="fa-hot-reload" type="button" title="在酒馆点完扩展更新后，点此无需刷新页面即可热重载新版代码">🔄 热重载插件</button>
+  <div class="fa-ext-mini-actions">
+    <button id="fa-ext-open" type="button" class="menu_button">🎛 打开控制中心</button>
+    <button id="fa-ext-reload" type="button" class="menu_button" title="拉取扩展更新后点此免刷新重载">🔄 热重载</button>
+  </div>
+  <small class="fa-ext-hint">也可从聊天框左下角「魔棒菜单」一键打开控制中心。</small>
+</div>`;
+    (document.querySelector('#extensions_settings2') || document.querySelector('#extensions_settings') || document.body).append(extCard);
+
+    // --- 2. Glassmorphism 5-Tab Studio Overlay (non-modal div, safe in TauriTavern) ---
+    const studio = document.createElement('div');
+    studio.id = 'fa-studio-backdrop';
+    studio.className = 'fa-studio-backdrop';
+    studio.hidden = true;
+    studio.innerHTML = `
+<div class="fa-studio-modal" role="region" aria-label="Fish 对话音声 Next 控制中心">
+  <header class="fa-studio-header">
+    <div class="fa-studio-brand">
+      <div class="fa-brand-icon"><i class="fa-solid fa-headphones"></i></div>
+      <div>
+        <div class="fa-brand-title">Fish 对话音声 Next <span class="fa-pill">v${version}</span></div>
+        <div id="fa-status" class="fa-studio-status">就绪</div>
+      </div>
     </div>
-    <div class="fa-status" id="fa-status">就绪</div>
-
-    <label class="checkbox_label"><input id="fa-auto-analyze" type="checkbox"> 新回复自动旁路解析台词</label>
-    <label class="checkbox_label"><input id="fa-auto-synth" type="checkbox"> 解析完成后自动后台合成音频</label>
-    <small>后台合成仅缓存到浏览器本地，不自动播放；点击消息中的按钮播放。</small>
-
-    <div class="fa-row">
-      <button id="fa-analyze-latest" type="button">解析指定/最新楼层</button>
-      <button id="fa-synth-latest" type="button">后台合成指定/最新楼层</button>
+    <div class="fa-studio-head-actions">
+      <button id="fa-hot-reload" type="button" class="fa-btn fa-btn-ghost" title="在酒馆更新扩展后点此热重载">🔄 热重载</button>
+      <button id="fa-studio-close" type="button" class="fa-btn fa-btn-icon" aria-label="关闭控制中心">✕</button>
     </div>
-    <label>聊天文本序号（留空为最新 AI 回复）<input id="fa-message" type="number" min="0" class="text_pole"></label>
+  </header>
 
-    <details open>
-      <summary>旁路解析 LLM（独立 OpenAI 兼容接口）</summary>
-      <label>LLM Base URL（支持根地址、/v1 或完整 /chat/completions）
-        <input id="fa-llm-base" class="text_pole" placeholder="https://api.openai.com/v1">
-      </label>
-      <label>LLM API Key
-        <input id="fa-llm-key" class="text_pole" type="password" autocomplete="off">
-      </label>
-      <div class="fa-row">
-        <button id="fa-llm-key-save" type="button">保存 LLM Key</button>
-        <button id="fa-llm-test" type="button">测试旁路接口</button>
-      </div>
-      <label>解析模型名称（推荐快速便宜的小模型，如 gemini-2.5-flash / deepseek-chat / gpt-4o-mini）
-        <input id="fa-llm-model" class="text_pole" placeholder="gpt-4o-mini">
-      </label>
-      <label class="checkbox_label"><input id="fa-llm-proxy" type="checkbox"> 旁路 LLM 请求走酒馆 CorsProxy（防跨域拦截）</label>
-      <label>输出语音语言
-        <select id="fa-language">
-          <option value="ja">日语 (ja) · 推荐</option>
-          <option value="zh">中文 (zh)</option>
-          <option value="en">英语 (en)</option>
-        </select>
-      </label>
-      <div class="fa-row">
-        <label class="fa-flex-1">附带上下文条数（0–6）
-          <input id="fa-llm-ctx" type="number" min="0" max="6" class="text_pole">
-        </label>
-        <label class="fa-flex-1">Temperature（推荐 0.2–0.4）
-          <input id="fa-llm-temp" type="number" min="0" max="1.5" step="0.1" class="text_pole">
-        </label>
-      </div>
-      <div class="fa-row fa-prompt-bar">
-        <button id="fa-prompt-toggle" type="button">📝 编辑 LLM 系统提示词</button>
-        <small id="fa-prompt-badge" class="fa-prompt-badge"></small>
-      </div>
-      <div id="fa-prompt-editor" class="fa-prompt-editor" hidden>
-        <small>直接修改发给旁路 LLM 的完整 System Prompt，无需更新源码。可用变量：<code>{{language}}</code> <code>{{speaker_guide}}</code> <code>{{known_speakers}}</code> <code>{{user_skip_rule}}</code> <code>{{user_name}}</code> <code>{{char_name}}</code> <code>{{tts_model}}</code></small>
-        <textarea id="fa-llm-sysprompt" class="text_pole fa-sysprompt-area" rows="14" spellcheck="false"></textarea>
-        <div class="fa-row">
-          <button id="fa-prompt-save" type="button">💾 保存为自定义模板</button>
-          <button id="fa-prompt-load-default" type="button">载入当前默认模板</button>
-          <button id="fa-prompt-reset" type="button">恢复使用内置默认</button>
-          <button id="fa-prompt-close" type="button">收起</button>
+  <nav class="fa-studio-tabs" role="tablist">
+    <button type="button" class="fa-tab-btn" data-tab="dashboard">⚡ 控制台</button>
+    <button type="button" class="fa-tab-btn" data-tab="llm">🧠 旁路与提示词</button>
+    <button type="button" class="fa-tab-btn" data-tab="tts">🎙 语音与音色</button>
+    <button type="button" class="fa-tab-btn" data-tab="debug">🔍 请求检视</button>
+    <button type="button" class="fa-tab-btn" data-tab="library">💾 语音库与日志</button>
+  </nav>
+
+  <div class="fa-studio-body">
+    <!-- TAB 1: Dashboard -->
+    <section class="fa-tab-pane" data-pane="dashboard">
+      <div class="fa-grid-2">
+        <div class="fa-card">
+          <div class="fa-card-title">自动化开关</div>
+          <label class="fa-switch"><input id="fa-auto-analyze" type="checkbox"><span>新回复自动旁路解析台词</span></label>
+          <label class="fa-switch"><input id="fa-auto-synth" type="checkbox"><span>解析后自动后台合成并缓存</span></label>
+          <label class="fa-switch"><input id="fa-ignore-user" type="checkbox"><span>自动跳过当前 User 台词（抢话流专用）</span></label>
+          <label class="fa-switch"><input id="fa-fallback" type="checkbox"><span>未解析时兼容提取普通双引号（无情绪标签）</span></label>
+        </div>
+        <div class="fa-card">
+          <div class="fa-card-title">楼层快捷操作</div>
+          <label class="fa-field">
+            <span>指定聊天楼层序号（留空默认最新 AI 回复）</span>
+            <input id="fa-message" type="number" min="0" class="fa-input" placeholder="留空 = 最新 AI 回复">
+          </label>
+          <div class="fa-row">
+            <button id="fa-analyze-latest" type="button" class="fa-btn fa-btn-primary">🧠 解析指定/最新楼层</button>
+            <button id="fa-synth-latest" type="button" class="fa-btn">🎵 后台合成音频</button>
+          </div>
+          <div class="fa-row">
+            <button id="fa-preview-default-dash" type="button" class="fa-btn fa-btn-ghost">▶ 试听默认音色</button>
+            <button id="fa-stop-all" type="button" class="fa-btn fa-btn-danger-ghost">⏹ 停止播放与队列</button>
+          </div>
         </div>
       </div>
-      <label>自定义补充提示词（可选，追加在系统提示词末尾）
-        <textarea id="fa-llm-prompt" class="text_pole" rows="2" placeholder="可选：补充给旁路模型的角色称呼、读音或特殊规则（如 Always write 小夜 as さや）"></textarea>
-      </label>
-      <label>正文预处理清洗正则（可选，每行一条 /pattern/flags，省 token）
-        <textarea id="fa-llm-strip" class="text_pole" rows="2" placeholder="已内置清洗 &lt;acg_think&gt;、&lt;think&gt;、image###...###；可额外填如 /【Step[\s\S]*?』/g"></textarea>
-      </label>
-      <label class="checkbox_label"><input id="fa-ignore-user" type="checkbox"> 自动跳过当前 User 台词（抢话流专用，自动读取 Persona 名）</label>
-      <label class="checkbox_label"><input id="fa-fallback" type="checkbox"> 未解析时兼容提取普通双引号（无情绪标签）</label>
-    </details>
 
-    <details open>
-      <summary>Fish Audio TTS 设置</summary>
-      <label>Fish Base URL（末尾带不带 /v1 均可）
-        <input id="fa-base" class="text_pole" placeholder="https://api.fish.audio">
-      </label>
-      <label>Fish API Key
-        <input id="fa-key" class="text_pole" type="password" autocomplete="off">
-      </label>
-      <button id="fa-key-save" type="button">保存 Fish Key</button>
-      <label>语音引擎（支持自由输入新模型名）
-        <input id="fa-model" class="text_pole" type="text" list="fa-engine-list" placeholder="s2.1-pro-free">
-        <datalist id="fa-engine-list">${engineOptionsHtml}</datalist>
-      </label>
-      <label class="checkbox_label"><input id="fa-tts-proxy" type="checkbox"> Fish 请求走酒馆 CorsProxy（需 config.yaml 开启 enableCorsProxy: true）</label>
-      <label class="checkbox_label"><input id="fa-tts-normalize" type="checkbox"> 开启文本归一化（normalize，推荐开启以改善断句节奏）</label>
-      <div class="fa-row">
-        <label class="fa-flex-1">语速（0.5–2.0）
-          <input id="fa-tts-speed" type="number" min="0.5" max="2.0" step="0.05" class="text_pole">
+      <div class="fa-card">
+        <div class="fa-card-head">
+          <div class="fa-card-title">实时合成进度</div>
+          <button id="fa-cancel-generation" type="button" class="fa-btn fa-btn-sm">取消合成队列</button>
+        </div>
+        <div id="fa-progress-summary" class="fa-muted" role="status">尚无合成任务</div>
+        <progress id="fa-progress-bar" class="fa-progress" max="1" value="0"></progress>
+        <div id="fa-progress-list" class="fa-scroll-list"></div>
+      </div>
+    </section>
+
+    <!-- TAB 2: Sidecar LLM & Prompt Studio -->
+    <section class="fa-tab-pane" data-pane="llm" hidden>
+      <div class="fa-card">
+        <div class="fa-card-head">
+          <div class="fa-card-title">独立旁路 LLM 接口（OpenAI 兼容）</div>
+          <button id="fa-llm-test" type="button" class="fa-btn fa-btn-primary fa-btn-sm">⚡ 测试连通</button>
+        </div>
+        <div class="fa-grid-2">
+          <label class="fa-field">
+            <span>LLM Base URL（根地址 / /v1 / 完整端点均可）</span>
+            <input id="fa-llm-base" class="fa-input" placeholder="https://api.openai.com/v1">
+          </label>
+          <label class="fa-field">
+            <span>解析模型名称</span>
+            <input id="fa-llm-model" class="fa-input" placeholder="gemini-2.5-flash / gpt-4o-mini">
+          </label>
+        </div>
+        <div class="fa-row fa-field-inline">
+          <label class="fa-field fa-flex-1">
+            <span>LLM API Key</span>
+            <input id="fa-llm-key" class="fa-input" type="password" autocomplete="off">
+          </label>
+          <button id="fa-llm-key-save" type="button" class="fa-btn">💾 保存 Key</button>
+        </div>
+        <div class="fa-grid-3">
+          <label class="fa-field">
+            <span>输出语音语言</span>
+            <select id="fa-language" class="fa-input">
+              <option value="ja">日语 (ja) · 推荐</option>
+              <option value="zh">中文 (zh)</option>
+              <option value="en">英语 (en)</option>
+            </select>
+          </label>
+          <label class="fa-field">
+            <span>附带上下文条数（0–6）</span>
+            <input id="fa-llm-ctx" type="number" min="0" max="6" class="fa-input">
+          </label>
+          <label class="fa-field">
+            <span>Temperature（推荐 0.2–0.4）</span>
+            <input id="fa-llm-temp" type="number" min="0" max="1.5" step="0.1" class="fa-input">
+          </label>
+        </div>
+        <label class="fa-switch"><input id="fa-llm-proxy" type="checkbox"><span>旁路 LLM 请求走酒馆 CorsProxy（防浏览器跨域拦截）</span></label>
+      </div>
+
+      <div class="fa-card">
+        <div class="fa-card-head">
+          <div>
+            <div class="fa-card-title">System Prompt 导演提示词工坊</div>
+            <small id="fa-prompt-badge" class="fa-muted"></small>
+          </div>
+          <div class="fa-row">
+            <button id="fa-preset-drama3" type="button" class="fa-btn fa-btn-sm">✨ 载入 Drama 3 ASMR 模板</button>
+            <button id="fa-preset-s2" type="button" class="fa-btn fa-btn-sm">🎧 载入 S2 自然模板</button>
+          </div>
+        </div>
+        <div class="fa-var-bar">
+          <span class="fa-muted">点击插入变量：</span>
+          <button type="button" class="fa-chip" data-var="{{language}}">{{language}}</button>
+          <button type="button" class="fa-chip" data-var="{{speaker_guide}}">{{speaker_guide}}</button>
+          <button type="button" class="fa-chip" data-var="{{user_skip_rule}}">{{user_skip_rule}}</button>
+          <button type="button" class="fa-chip" data-var="{{known_speakers}}">{{known_speakers}}</button>
+          <button type="button" class="fa-chip" data-var="{{char_name}}">{{char_name}}</button>
+          <button type="button" class="fa-chip" data-var="{{user_name}}">{{user_name}}</button>
+        </div>
+        <textarea id="fa-llm-sysprompt" class="fa-textarea fa-code-area" rows="13" spellcheck="false"></textarea>
+        <div class="fa-row">
+          <button id="fa-prompt-save" type="button" class="fa-btn fa-btn-primary">💾 保存为自定义模板</button>
+          <button id="fa-prompt-reset" type="button" class="fa-btn fa-btn-ghost">恢复内置自动适配</button>
+        </div>
+        <div class="fa-grid-2 fa-mt-10">
+          <label class="fa-field">
+            <span>追加补充提示词（可选，如角色读音锁定）</span>
+            <textarea id="fa-llm-prompt" class="fa-textarea" rows="2" placeholder="例如：Always write 小夜 as さや in Japanese."></textarea>
+          </label>
+          <label class="fa-field">
+            <span>正文预处理清洗正则（每行一条 /pattern/flags）</span>
+            <textarea id="fa-llm-strip" class="fa-textarea" rows="2" placeholder="已内置清洗 &lt;acg_think&gt;、&lt;think&gt;、image###...###；可另填如 /^[\s\S]*?【Step 5[\s\S]*?』\s*/"></textarea>
+          </label>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: Fish Audio & Voices -->
+    <section class="fa-tab-pane" data-pane="tts" hidden>
+      <div class="fa-card">
+        <div class="fa-card-title">Fish Audio API 与音质引擎</div>
+        <div class="fa-grid-2">
+          <label class="fa-field">
+            <span>Fish Base URL（末尾带不带 /v1 均可）</span>
+            <input id="fa-base" class="fa-input" placeholder="https://api.fish.audio">
+          </label>
+          <label class="fa-field">
+            <span>语音引擎（支持自由输入新模型）</span>
+            <input id="fa-model" class="fa-input" type="text" list="fa-engine-list" placeholder="drama-3 / s2.1-pro-free">
+            <datalist id="fa-engine-list">${engineOptionsHtml}</datalist>
+          </label>
+        </div>
+        <div class="fa-row fa-mt-4">
+          <span class="fa-muted">快捷切引擎：</span>
+          <button type="button" class="fa-chip fa-engine-chip" data-engine="drama-3">drama-3（付费旗舰）</button>
+          <button type="button" class="fa-chip fa-engine-chip" data-engine="s2.1-pro-free">s2.1-pro-free（免费）</button>
+          <button type="button" class="fa-chip fa-engine-chip" data-engine="s2.1-pro">s2.1-pro</button>
+        </div>
+        <div class="fa-row fa-field-inline fa-mt-8">
+          <label class="fa-field fa-flex-1">
+            <span>Fish API Key</span>
+            <input id="fa-key" class="fa-input" type="password" autocomplete="off">
+          </label>
+          <button id="fa-key-save" type="button" class="fa-btn">💾 保存 Key</button>
+        </div>
+        <label class="fa-switch"><input id="fa-tts-proxy" type="checkbox"><span>Fish 请求走酒馆 CorsProxy（config.yaml 开启 enableCorsProxy: true）</span></label>
+      </div>
+
+      <div class="fa-card">
+        <div class="fa-card-head">
+          <div class="fa-card-title">官网 1:1 音质与采样参数</div>
+          <span class="fa-pill">默认对齐官网 Drama 3 控制台</span>
+        </div>
+        <div class="fa-grid-3">
+          <label class="fa-field">
+            <span>音频格式</span>
+            <select id="fa-tts-format" class="fa-input">
+              <option value="mp3">MP3（推荐，省空间）</option>
+              <option value="wav">WAV（无损，ASMR 细节拉满）</option>
+              <option value="opus">Opus（极小体积）</option>
+            </select>
+          </label>
+          <label class="fa-field">
+            <span>MP3 码率</span>
+            <select id="fa-tts-bitrate" class="fa-input">
+              <option value="192">192 kbps（高音质推荐）</option>
+              <option value="128">128 kbps（标准）</option>
+              <option value="64">64 kbps（省流量）</option>
+            </select>
+          </label>
+          <label class="fa-field">
+            <span>延迟策略（latency）</span>
+            <select id="fa-tts-latency" class="fa-input">
+              <option value="balanced">balanced（官网默认）</option>
+              <option value="normal">normal（稳态）</option>
+            </select>
+          </label>
+        </div>
+        <label class="fa-field fa-mt-8">
+          <div class="fa-range-head"><span>语速（1.00 = 官网原速，不发额外 prosody）</span><strong id="fa-tts-speed-val">1.00x</strong></div>
+          <input id="fa-tts-speed" type="range" min="0.5" max="2.0" step="0.05" class="fa-range">
         </label>
-        <label class="fa-flex-1">切块长度（100–300）
-          <input id="fa-tts-chunk" type="number" min="100" max="300" step="10" class="text_pole">
+        <label class="fa-switch"><input id="fa-tts-normalize" type="checkbox"><span>开启文本归一化 normalize（官网 Drama 3 默认关闭；开启可能影响日语拟声与标签）</span></label>
+        <label class="fa-switch"><input id="fa-tts-adv" type="checkbox"><span>手动覆写高级采样参数（关闭时使用 Fish 官方服务端最优默认，强烈建议保持关闭）</span></label>
+        <div id="fa-tts-adv-box" class="fa-grid-3 fa-adv-box" hidden>
+          <label class="fa-field">
+            <div class="fa-range-head"><span>Temperature</span><strong id="fa-tts-temp-val">0.70</strong></div>
+            <input id="fa-tts-temp" type="range" min="0.1" max="1.0" step="0.05" class="fa-range">
+          </label>
+          <label class="fa-field">
+            <div class="fa-range-head"><span>Top-P</span><strong id="fa-tts-topp-val">0.70</strong></div>
+            <input id="fa-tts-topp" type="range" min="0.1" max="1.0" step="0.05" class="fa-range">
+          </label>
+          <label class="fa-field">
+            <div class="fa-range-head"><span>切块长度</span><strong id="fa-tts-chunk-val">200</strong></div>
+            <input id="fa-tts-chunk" type="range" min="100" max="300" step="10" class="fa-range">
+          </label>
+        </div>
+      </div>
+
+      <div class="fa-card">
+        <div class="fa-card-head">
+          <div class="fa-card-title">默认音色与角色绑定</div>
+          <button id="fa-preview-default" type="button" class="fa-btn fa-btn-primary fa-btn-sm">▶ 试听默认音色</button>
+        </div>
+        <label class="fa-field">
+          <span>默认音色 ID（未单独绑定音色的角色自动使用此音色）</span>
+          <input id="fa-default" class="fa-input" placeholder="例如：4fc5826839014ca2acc77a408aa3260d">
         </label>
-        <label class="fa-flex-1">韵律温度（0.1–1.0）
-          <input id="fa-tts-temp" type="number" min="0.1" max="1.0" step="0.05" class="text_pole">
+        <div id="fa-voices" class="fa-voice-list"></div>
+        <div class="fa-row">
+          <button id="fa-add" type="button" class="fa-btn fa-btn-sm">＋ 添加角色</button>
+          <button id="fa-import-speakers" type="button" class="fa-btn fa-btn-sm">从当前聊天导入角色名</button>
+          <button id="fa-save-voices" type="button" class="fa-btn fa-btn-primary fa-btn-sm">💾 保存角色绑定</button>
+        </div>
+        <div class="fa-divider"></div>
+        <label class="fa-switch"><input id="fa-block-enabled" type="checkbox"><span>启用额外角色屏蔽名单</span></label>
+        <label class="fa-field">
+          <span>屏蔽角色名（每行一个，精确匹配）</span>
+          <textarea id="fa-block-names" class="fa-textarea" rows="2" placeholder="例如：旁白"></textarea>
         </label>
       </div>
-    </details>
+    </section>
 
-    <details open>
-      <summary>角色音色与屏蔽</summary>
-      <div class="fa-default-heading">
-        <label for="fa-default">默认音色 ID</label>
-        <button id="fa-preview-default" type="button">试听默认音色</button>
+    <!-- TAB 4: Request Inspector -->
+    <section class="fa-tab-pane" data-pane="debug" hidden>
+      <div class="fa-card">
+        <div class="fa-card-head">
+          <div class="fa-card-title">完整请求体与响应检视（最近 20 条，Key 已脱敏）</div>
+          <div class="fa-row">
+            <button id="fa-debug-copy-tts" type="button" class="fa-btn fa-btn-sm">复制最新 TTS</button>
+            <button id="fa-debug-copy-llm" type="button" class="fa-btn fa-btn-sm">复制最新 LLM</button>
+            <button id="fa-debug-clear" type="button" class="fa-btn fa-btn-ghost fa-btn-sm">清空</button>
+          </div>
+        </div>
+        <div id="fa-debug-list" class="fa-debug-list"></div>
       </div>
-      <input id="fa-default" class="text_pole" placeholder="例如：6b7731e5c9814f40862f88ac889db3c7">
-      <label class="checkbox_label"><input id="fa-block-enabled" type="checkbox"> 启用角色屏蔽</label>
-      <label>屏蔽角色名字（每行一个，精确匹配）
-        <textarea id="fa-block-names" class="text_pole" rows="2" placeholder="例如：旁白"></textarea>
-      </label>
-      <small>已绑定的角色名会自动喂给旁路 LLM 做角色名归一化，减少音色漂移。</small>
-      <div id="fa-voices"></div>
-      <div class="fa-row">
-        <button id="fa-add" type="button">添加角色</button>
-        <button id="fa-import-speakers" type="button">从当前聊天导入角色名</button>
-        <button id="fa-save-voices" type="button">保存角色绑定</button>
-      </div>
-    </details>
+    </section>
 
-    <details>
-      <summary>合成进度 / 本地语音库 <span class="fa-version">IndexedDB</span></summary>
-      <div id="fa-progress-summary" role="status">尚无合成任务</div>
-      <progress id="fa-progress-bar" max="1" value="0"></progress>
-      <div class="fa-row"><button id="fa-cancel-generation" type="button">取消合成队列</button></div>
-      <div id="fa-progress-list"></div>
-      <div class="fa-row"><button id="fa-library-refresh" type="button">刷新语音列表</button></div>
-      <small id="fa-library-path">保存在当前浏览器 IndexedDB 中；清除网站数据会删除音频。</small>
-      <label>最大保留数量（1–10000）<input id="fa-limit" type="number" min="1" max="10000" value="200" class="text_pole"></label>
-      <button id="fa-limit-save" type="button">保存数量并清理超出的最旧音频</button>
-      <div id="fa-library-list"></div>
-    </details>
-
-    <details>
-      <summary>请求调试检视（完整 TTS / LLM 请求体）</summary>
-      <div class="fa-row">
-        <button id="fa-debug-copy-tts" type="button">复制最新 TTS 请求体</button>
-        <button id="fa-debug-copy-llm" type="button">复制最新 LLM 请求体</button>
-        <button id="fa-debug-clear" type="button">清空记录</button>
+    <!-- TAB 5: Audio Library & Logs -->
+    <section class="fa-tab-pane" data-pane="library" hidden>
+      <div class="fa-card">
+        <div class="fa-card-head">
+          <div>
+            <div class="fa-card-title">本地语音库（浏览器 IndexedDB）</div>
+            <small id="fa-library-path" class="fa-muted">点击刷新查看已缓存音频</small>
+          </div>
+          <button id="fa-library-refresh" type="button" class="fa-btn fa-btn-sm">🔄 刷新列表</button>
+        </div>
+        <div class="fa-row fa-field-inline">
+          <label class="fa-field fa-flex-1">
+            <span>最大保留数量（1–10000）</span>
+            <input id="fa-limit" type="number" min="1" max="10000" value="200" class="fa-input">
+          </label>
+          <button id="fa-limit-save" type="button" class="fa-btn">保存并清理最旧音频</button>
+        </div>
+        <div id="fa-library-list" class="fa-scroll-list"></div>
       </div>
-      <small>保留最近 20 次请求（API Key 已自动脱敏），点开条目查看完整 JSON 请求体与返回内容。</small>
-      <div id="fa-debug-list"></div>
-    </details>
 
-    <details>
-      <summary>日志</summary>
-      <div class="fa-row">
-        <button id="fa-log-export" type="button">导出日志</button>
-        <button id="fa-log-clear" type="button">清空日志</button>
+      <div class="fa-card">
+        <div class="fa-card-head">
+          <div class="fa-card-title">运行日志</div>
+          <div class="fa-row">
+            <button id="fa-log-export" type="button" class="fa-btn fa-btn-sm">导出日志</button>
+            <button id="fa-log-clear" type="button" class="fa-btn fa-btn-ghost fa-btn-sm">清空</button>
+          </div>
+        </div>
+        <pre id="fa-logs" class="fa-log-box"></pre>
       </div>
-      <pre id="fa-logs"></pre>
-    </details>
+    </section>
   </div>
 </div>`;
+    document.body.append(studio);
 
-    (document.querySelector('#extensions_settings2') || document.querySelector('#extensions_settings') || document.body).append(root);
-    for (const button of root.querySelectorAll('button')) button.classList.add('menu_button');
-    root.querySelector('.inline-drawer-header').addEventListener('keydown', event => {
-        if (event.key === 'Enter' || event.key === ' ') {
-            event.preventDefault();
-            event.currentTarget.click();
-        }
-    });
-
-    if (keepOpen) {
-        const content = root.querySelector('.inline-drawer-content');
-        const icon = root.querySelector('.inline-drawer-icon');
-        if (content) content.style.display = 'block';
-        if (icon) {
-            icon.classList.remove('down', 'fa-circle-chevron-down');
-            icon.classList.add('up', 'fa-circle-chevron-up');
-        }
-    }
-
-    const $ = id => (id === 'audio' ? audio : root.querySelector('#fa-' + id));
+    const $ = id => (id === 'audio' ? audio : studio.querySelector('#fa-' + id));
     function save() { ctx().saveSettingsDebounced(); }
 
+    // --- Tab switching & Open/Close Studio ---
+    function switchTab(tabName) {
+        const target = studio.querySelector(`.fa-tab-btn[data-tab="${tabName}"]`) ? tabName : 'dashboard';
+        for (const btn of studio.querySelectorAll('.fa-tab-btn')) {
+            btn.classList.toggle('is-active', btn.dataset.tab === target);
+        }
+        for (const pane of studio.querySelectorAll('.fa-tab-pane')) {
+            pane.hidden = pane.dataset.pane !== target;
+        }
+        if (target === 'llm') syncPromptTextarea();
+        if (target === 'library') void refreshLibrary().catch(() => {});
+    }
+
+    function openStudio(tab) {
+        studio.hidden = false;
+        if (tab) switchTab(tab);
+        else syncPromptTextarea();
+    }
+
+    function closeStudio() {
+        studio.hidden = true;
+    }
+
+    for (const btn of studio.querySelectorAll('.fa-tab-btn')) {
+        btn.addEventListener('click', event => {
+            event.stopPropagation();
+            switchTab(btn.dataset.tab);
+        });
+    }
+
+    studio.querySelector('.fa-studio-modal').addEventListener('click', event => event.stopPropagation());
+    studio.addEventListener('click', event => {
+        if (event.target === studio) {
+            event.stopPropagation();
+            closeStudio();
+        }
+    });
+    $('studio-close').addEventListener('click', event => {
+        event.stopPropagation();
+        closeStudio();
+    });
+
+    const onKeyDown = event => {
+        if (event.key === 'Escape' && !studio.hidden) {
+            event.preventDefault();
+            event.stopPropagation();
+            closeStudio();
+        }
+    };
+    document.addEventListener('keydown', onKeyDown);
+
+    extCard.querySelector('#fa-ext-open').addEventListener('click', event => {
+        event.stopPropagation();
+        openStudio();
+    });
+    extCard.querySelector('#fa-ext-reload').addEventListener('click', async event => {
+        event.stopPropagation();
+        await reload({ keepOpen: !studio.hidden });
+    });
+
+    // --- 3. Mount Wand Menu Item (#extensionsMenu) ---
+    let wandObserver = null;
+    function ensureWandItem() {
+        const menu = document.getElementById('extensionsMenu');
+        if (!menu || document.getElementById('fa-wand-item')) return;
+        const item = document.createElement('div');
+        item.id = 'fa-wand-item';
+        item.className = 'list-group-item flex-container flexGap5 interactable';
+        item.setAttribute('role', 'button');
+        item.tabIndex = 0;
+        item.innerHTML = `<div class="fa-solid fa-headphones extensionsMenuExtensionButton"></div><span>Fish 对话音声 Next</span>`;
+        const trigger = event => {
+            event.preventDefault();
+            event.stopPropagation();
+            // Hide the wand popup menu cleanly if open.
+            if (menu.style.display && menu.style.display !== 'none') {
+                menu.style.display = 'none';
+            }
+            openStudio();
+        };
+        item.addEventListener('click', trigger);
+        item.addEventListener('keydown', event => {
+            if (event.key === 'Enter' || event.key === ' ') trigger(event);
+        });
+        menu.append(item);
+    }
+    ensureWandItem();
+    if (!document.getElementById('fa-wand-item')) {
+        wandObserver = new MutationObserver(() => {
+            ensureWandItem();
+            if (document.getElementById('fa-wand-item')) {
+                wandObserver?.disconnect();
+                wandObserver = null;
+            }
+        });
+        wandObserver.observe(document.body, { childList: true, subtree: true });
+    }
+
+    // --- Logging & Non-modal Toast ---
     function redact(text) {
         let safe = String(text);
         for (const key of [ttsApiKey, settings.savedApiKey, llmApiKey, settings.savedLlmApiKey]) {
@@ -228,12 +487,15 @@ export function mountApp({ version = '2.0.4', keepOpen = false, reload = () => {
         const safe = redact(text);
         logs.push(`${new Date().toISOString()} ${level} ${safe}`);
         if (logs.length > 300) logs.shift();
-        $('logs').textContent = logs.join('\n');
+        const logsEl = $('logs');
+        if (logsEl) logsEl.textContent = logs.join('\n');
         if (level === 'ERROR' || level === 'WARN' || level === 'INFO') {
             const statusEl = $('status');
-            statusEl.textContent = safe;
-            statusEl.classList.toggle('fa-status-error', level === 'ERROR');
-            statusEl.classList.toggle('fa-status-warn', level === 'WARN');
+            if (statusEl) {
+                statusEl.textContent = safe;
+                statusEl.classList.toggle('fa-status-error', level === 'ERROR');
+                statusEl.classList.toggle('fa-status-warn', level === 'WARN');
+            }
         }
         if (level === 'ERROR') showError(safe);
     }
@@ -276,18 +538,22 @@ export function mountApp({ version = '2.0.4', keepOpen = false, reload = () => {
     }
 
     function click(id, fn) {
-        $(id).addEventListener('click', async () => {
-            $(id).disabled = true;
-            try { await fn(); } catch (e) { log('ERROR', e.message); }
-            finally { if ($(id)) $(id).disabled = false; }
+        const el = $(id);
+        if (!el) return;
+        el.addEventListener('click', async event => {
+            event.stopPropagation();
+            el.disabled = true;
+            try { await fn(event); } catch (e) { log('ERROR', e.message); }
+            finally { if ($(id)) el.disabled = false; }
         });
     }
 
     click('hot-reload', async () => {
         log('INFO', '正在热重载插件…');
-        await reload();
+        await reload({ keepOpen: true });
     });
 
+    // --- Debug Inspector ---
     function recordDebug(entry) {
         debugRecords.unshift({ ...entry, at: new Date().toLocaleTimeString() });
         if (debugRecords.length > 20) debugRecords.length = 20;
@@ -298,7 +564,7 @@ export function mountApp({ version = '2.0.4', keepOpen = false, reload = () => {
         const list = $('debug-list');
         if (!list) return;
         if (!debugRecords.length) {
-            list.textContent = '尚无请求记录';
+            list.innerHTML = '<div class="fa-muted">尚无请求记录，触发一次解析或播音后即可在此查看完整请求体。</div>';
             return;
         }
         const frag = document.createDocumentFragment();
@@ -307,7 +573,7 @@ export function mountApp({ version = '2.0.4', keepOpen = false, reload = () => {
             box.className = 'fa-debug-item';
             const sum = document.createElement('summary');
             const previewText = rec.kind === 'TTS'
-                ? String(rec.body?.text || '').slice(0, 32)
+                ? String(rec.body?.text || '').slice(0, 38)
                 : `提取 ${rec.segments?.length ?? 0} 段`;
             const badge = rec.kind === 'TTS'
                 ? `[TTS${rec.cacheHit ? '·缓存' : ''}] ${rec.speaker || '默认'}`
@@ -337,6 +603,7 @@ export function mountApp({ version = '2.0.4', keepOpen = false, reload = () => {
     click('debug-clear', () => { debugRecords.length = 0; renderDebugList(); });
     renderDebugList();
 
+    // --- Audio API & Queues ---
     async function api(action, input = {}, signal, update) {
         if (action === 'tts') return synthesizeBrowser(input, ttsApiKey, browserStore, signal, update, fetch, recordDebug);
         if (action === 'library') return browserStore.list();
@@ -395,16 +662,22 @@ export function mountApp({ version = '2.0.4', keepOpen = false, reload = () => {
     }
 
     click('cancel-generation', () => generator.cancel());
+    click('stop-all', () => { stopAll(); log('INFO', '已停止播放与合成队列'); });
     const progressTimer = setInterval(() => { if (generator.running) renderProgress(); }, 1000);
 
     const queue = new SpeechQueue({
         audio: $('audio'),
         log,
         changed(q) {
-            $('status').textContent = q.error || (q.running
-                ? `播放中：${q.current?.speaker || '默认'} · 剩余 ${q.items.length} 句${q.paused ? ' · 已暂停' : ''}`
-                : '就绪');
-            $('preview-default').textContent = q.running && q.current?.preview ? '停止试听' : '试听默认音色';
+            const statusEl = $('status');
+            if (statusEl) {
+                statusEl.textContent = q.error || (q.running
+                    ? `播放中：${q.current?.speaker || '默认'} · 剩余 ${q.items.length} 句${q.paused ? ' · 已暂停' : ''}`
+                    : '就绪');
+            }
+            const pvLabel = q.running && q.current?.preview ? '⏹ 停止试听' : '▶ 试听默认音色';
+            if ($('preview-default')) $('preview-default').textContent = pvLabel;
+            if ($('preview-default-dash')) $('preview-default-dash').textContent = pvLabel;
             inline?.schedule();
         },
         async synthesize(item, signal) {
@@ -415,7 +688,7 @@ export function mountApp({ version = '2.0.4', keepOpen = false, reload = () => {
         },
     });
 
-    click('preview-default', () => {
+    const triggerPreview = () => {
         if (queue.running && queue.current?.preview) {
             queue.stop();
             return;
@@ -423,7 +696,9 @@ export function mountApp({ version = '2.0.4', keepOpen = false, reload = () => {
         const item = defaultVoicePreview(settings);
         queue.stop();
         queue.enqueue([item]);
-    });
+    };
+    click('preview-default', triggerPreview);
+    click('preview-default-dash', triggerPreview);
 
     async function synthesizeRaw(item, signal, update) {
         if (isBlocked(item.speaker, settings, ctx().name1)) throw new Error('该角色已屏蔽，不会向 API 发送对白');
@@ -453,10 +728,15 @@ export function mountApp({ version = '2.0.4', keepOpen = false, reload = () => {
             model: item.model,
             baseUrl: item.baseUrl,
             useProxy: settings.ttsUseProxy !== false,
-            normalize: settings.ttsNormalize !== false,
+            format: settings.ttsFormat || 'mp3',
+            mp3Bitrate: settings.ttsBitrate || 192,
+            latency: settings.ttsLatency || 'balanced',
+            normalize: Boolean(settings.ttsNormalize),
+            advancedOverride: Boolean(settings.ttsAdvancedOverride),
             chunkLength: settings.ttsChunkLength,
             speed: settings.ttsSpeed,
             temperature: settings.ttsTemperature,
+            topP: settings.ttsTopP,
             link: item.link,
             jobId: globalThis.crypto?.randomUUID?.() || ctx().uuidv4(),
         };
@@ -522,7 +802,8 @@ export function mountApp({ version = '2.0.4', keepOpen = false, reload = () => {
             : [];
 
         const start = performance.now();
-        const promptMode = isDrama3Engine(settings.model) ? 'Drama 3 导演模式' : 'S2 简洁标签模式';
+        const isCustom = Boolean(String(settings.llmSystemPromptOverride || '').trim());
+        const promptMode = isCustom ? '自定义模板' : (isDrama3Engine(settings.model) ? 'Drama 3 ASMR 模板' : 'S2 自然模板');
         log('INFO', `开始旁路解析第 ${id} 楼（模型：${settings.llmModel}，语言：${settings.language}，${promptMode}）`);
 
         try {
@@ -635,8 +916,10 @@ export function mountApp({ version = '2.0.4', keepOpen = false, reload = () => {
         queue.enqueue(items);
     }
 
-    function bind(id, name, type = 'text') {
+    // --- Form bindings ---
+    function bind(id, name, type = 'text', onChange = null) {
         const el = $(id);
+        if (!el) return;
         if (type === 'checkbox') el.checked = Boolean(settings[name]);
         else el.value = settings[name] ?? '';
 
@@ -648,12 +931,21 @@ export function mountApp({ version = '2.0.4', keepOpen = false, reload = () => {
                     : el.value.trim();
             settings[name] = value;
             save();
-            if (['baseUrl', 'model', 'defaultVoice', 'ttsUseProxy', 'ttsNormalize', 'ttsSpeed', 'ttsChunkLength', 'ttsTemperature'].includes(name)) stopAll();
+            if (['baseUrl', 'model', 'defaultVoice', 'ttsUseProxy', 'ttsFormat', 'ttsBitrate', 'ttsLatency', 'ttsNormalize', 'ttsAdvancedOverride', 'ttsSpeed', 'ttsChunkLength', 'ttsTemperature', 'ttsTopP'].includes(name)) stopAll();
             if (['blockEnabled', 'blockedNames', 'fallback', 'ignoreUser'].includes(name)) {
                 stopAll();
                 inline?.schedule();
             }
+            onChange?.(value);
         });
+    }
+
+    function updateRangeDisplays() {
+        $('tts-speed-val').textContent = `${Number(settings.ttsSpeed || 1).toFixed(2)}x`;
+        $('tts-temp-val').textContent = Number(settings.ttsTemperature || 0.7).toFixed(2);
+        $('tts-topp-val').textContent = Number(settings.ttsTopP || 0.7).toFixed(2);
+        $('tts-chunk-val').textContent = String(Math.round(Number(settings.ttsChunkLength || 200)));
+        $('tts-adv-box').hidden = !settings.ttsAdvancedOverride;
     }
 
     bind('auto-analyze', 'autoAnalyze', 'checkbox');
@@ -661,7 +953,7 @@ export function mountApp({ version = '2.0.4', keepOpen = false, reload = () => {
     bind('llm-base', 'llmBaseUrl');
     bind('llm-model', 'llmModel');
     bind('llm-proxy', 'llmUseProxy', 'checkbox');
-    bind('language', 'language', 'select');
+    bind('language', 'language', 'select', () => { if (!settings.llmSystemPromptOverride) syncPromptTextarea(); });
     bind('llm-ctx', 'llmContextCount', 'number');
     bind('llm-temp', 'llmTemperature', 'number');
     bind('llm-prompt', 'llmCustomPrompt');
@@ -670,15 +962,34 @@ export function mountApp({ version = '2.0.4', keepOpen = false, reload = () => {
     bind('fallback', 'fallback', 'checkbox');
 
     bind('base', 'baseUrl');
-    bind('model', 'model');
+    bind('model', 'model', 'text', () => { if (!settings.llmSystemPromptOverride) syncPromptTextarea(); });
     bind('tts-proxy', 'ttsUseProxy', 'checkbox');
+    bind('tts-format', 'ttsFormat', 'select');
+    bind('tts-bitrate', 'ttsBitrate', 'number');
+    bind('tts-latency', 'ttsLatency', 'select');
     bind('tts-normalize', 'ttsNormalize', 'checkbox');
-    bind('tts-speed', 'ttsSpeed', 'number');
-    bind('tts-chunk', 'ttsChunkLength', 'number');
-    bind('tts-temp', 'ttsTemperature', 'number');
+    bind('tts-adv', 'ttsAdvancedOverride', 'checkbox', updateRangeDisplays);
+    bind('tts-speed', 'ttsSpeed', 'number', updateRangeDisplays);
+    bind('tts-temp', 'ttsTemperature', 'number', updateRangeDisplays);
+    bind('tts-topp', 'ttsTopP', 'number', updateRangeDisplays);
+    bind('tts-chunk', 'ttsChunkLength', 'number', updateRangeDisplays);
     bind('default', 'defaultVoice');
     bind('block-enabled', 'blockEnabled', 'checkbox');
     bind('block-names', 'blockedNames');
+    updateRangeDisplays();
+
+    for (const chip of studio.querySelectorAll('.fa-engine-chip')) {
+        chip.addEventListener('click', event => {
+            event.stopPropagation();
+            const eng = chip.dataset.engine;
+            $('model').value = eng;
+            settings.model = eng;
+            save();
+            stopAll();
+            if (!settings.llmSystemPromptOverride) syncPromptTextarea();
+            log('INFO', `语音引擎已切换为 ${eng}`);
+        });
+    }
 
     $('key').value = ttsApiKey;
     $('key').addEventListener('input', () => { stopAll(); ttsApiKey = $('key').value.trim(); });
@@ -702,31 +1013,56 @@ export function mountApp({ version = '2.0.4', keepOpen = false, reload = () => {
         log('INFO', `旁路接口连通成功：模型 ${res.model} · ${res.ms} ms`);
     });
 
+    // --- Prompt Studio ---
     function updatePromptBadge() {
         const isCustom = Boolean(String(settings.llmSystemPromptOverride || '').trim());
         const badge = $('prompt-badge');
         if (!badge) return;
-        badge.textContent = isCustom ? '当前：自定义模板（已接管）' : '当前：内置默认模板';
+        const autoMode = isDrama3Engine(settings.model) ? 'Drama 3 ASMR 满血版' : 'S2 自然版';
+        badge.textContent = isCustom
+            ? '当前：自定义模板（已完全接管）'
+            : `当前：内置自动适配（${autoMode}）`;
         badge.classList.toggle('fa-badge-custom', isCustom);
     }
-    updatePromptBadge();
 
-    click('prompt-toggle', () => {
-        const editor = $('prompt-editor');
-        const opening = editor.hidden;
-        if (opening) {
-            $('llm-sysprompt').value = String(settings.llmSystemPromptOverride || '').trim()
-                || buildDefaultSystemPromptTemplate({ language: settings.language || 'ja', ttsModel: settings.model || 's2.1-pro-free' });
-        }
-        editor.hidden = !opening;
-    });
+    function syncPromptTextarea() {
+        const area = $('llm-sysprompt');
+        if (!area) return;
+        area.value = String(settings.llmSystemPromptOverride || '').trim()
+            || buildDefaultSystemPromptTemplate({ language: settings.language || 'ja', ttsModel: settings.model || 's2.1-pro-free' });
+        updatePromptBadge();
+    }
+    syncPromptTextarea();
 
-    click('prompt-load-default', () => {
+    for (const chip of studio.querySelectorAll('.fa-chip[data-var]')) {
+        chip.addEventListener('click', event => {
+            event.stopPropagation();
+            const area = $('llm-sysprompt');
+            const token = chip.dataset.var;
+            const start = area.selectionStart ?? area.value.length;
+            const end = area.selectionEnd ?? area.value.length;
+            area.value = area.value.slice(0, start) + token + area.value.slice(end);
+            area.focus();
+            area.selectionStart = area.selectionEnd = start + token.length;
+        });
+    }
+
+    click('preset-drama3', () => {
         $('llm-sysprompt').value = buildDefaultSystemPromptTemplate({
             language: settings.language || 'ja',
-            ttsModel: settings.model || 's2.1-pro-free',
+            ttsModel: 'drama-3',
+            preset: 'drama3-asmr',
         });
-        log('INFO', '已载入当前语言/引擎的默认模板到编辑框（点击“保存为自定义模板”后生效）');
+        log('INFO', '已载入 Drama 3 ASMR 满血导演模板（点“保存为自定义模板”即可锁定生效）');
+    });
+
+    click('preset-s2', () => {
+        $('llm-sysprompt').value = buildDefaultSystemPromptTemplate({
+            language: settings.language || 'ja',
+            ttsModel: 's2.1-pro-free',
+            preset: 's2',
+        });
+        log('INFO', '已载入 S2 自然版模板（点“保存为自定义模板”即可锁定生效）');
     });
 
     click('prompt-save', () => {
@@ -734,22 +1070,14 @@ export function mountApp({ version = '2.0.4', keepOpen = false, reload = () => {
         settings.llmSystemPromptOverride = text;
         save();
         updatePromptBadge();
-        log('INFO', text ? '自定义 LLM 系统提示词已保存并立即生效（重新解析楼层即可看到效果）' : '内容为空，已切回内置默认模板');
+        log('INFO', text ? '自定义 LLM 系统提示词已保存并生效' : '内容为空，已切回内置自动适配');
     });
 
     click('prompt-reset', () => {
         settings.llmSystemPromptOverride = '';
         save();
-        $('llm-sysprompt').value = buildDefaultSystemPromptTemplate({
-            language: settings.language || 'ja',
-            ttsModel: settings.model || 's2.1-pro-free',
-        });
-        updatePromptBadge();
-        log('INFO', '已恢复使用内置默认 LLM 系统提示词');
-    });
-
-    click('prompt-close', () => {
-        $('prompt-editor').hidden = true;
+        syncPromptTextarea();
+        log('INFO', '已恢复内置自动适配模板（按当前语音引擎自动切换 Drama 3 / S2）');
     });
 
     click('analyze-latest', async () => {
@@ -762,20 +1090,23 @@ export function mountApp({ version = '2.0.4', keepOpen = false, reload = () => {
         synthesizeMessageById(id);
     });
 
+    // --- Voices binding ---
     function addVoiceRow(name = '', voice = '') {
         const row = document.createElement('div');
         row.className = 'fa-voice';
         const nameInput = document.createElement('input');
+        nameInput.className = 'fa-input';
         nameInput.placeholder = '角色名';
         nameInput.value = name;
         const voiceInput = document.createElement('input');
-        voiceInput.placeholder = '音色 ID';
+        voiceInput.className = 'fa-input';
+        voiceInput.placeholder = '音色 ID（留空用默认音色）';
         voiceInput.value = voice;
         const remove = document.createElement('button');
         remove.type = 'button';
-        remove.className = 'menu_button';
+        remove.className = 'fa-btn fa-btn-ghost fa-btn-sm';
         remove.textContent = '删除';
-        remove.onclick = () => row.remove();
+        remove.onclick = e => { e.stopPropagation(); row.remove(); };
         row.append(nameInput, voiceInput, remove);
         $('voices').append(row);
     }
@@ -796,7 +1127,7 @@ export function mountApp({ version = '2.0.4', keepOpen = false, reload = () => {
             return;
         }
         for (const name of candidates) addVoiceRow(name, '');
-        log('INFO', `已导入 ${candidates.length} 个角色名：${candidates.join('、')}，填好音色后请点“保存角色绑定”`);
+        log('INFO', `已导入 ${candidates.length} 个角色名：${candidates.join('、')}`);
     });
 
     click('save-voices', () => {
@@ -813,6 +1144,7 @@ export function mountApp({ version = '2.0.4', keepOpen = false, reload = () => {
         log('INFO', '角色音色绑定已保存');
     });
 
+    // --- Library & Logs ---
     function download(blob, filename) {
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
@@ -838,16 +1170,19 @@ export function mountApp({ version = '2.0.4', keepOpen = false, reload = () => {
             info.textContent = `${entry.speaker || '默认'} · 第 ${(entry.link?.block || 0) + 1} 段 · ${entry.language} · ${new Date(entry.createdAt).toLocaleString()} · ${Math.round(entry.bytes / 1024)} KB`;
             const down = document.createElement('button');
             down.type = 'button';
-            down.className = 'menu_button';
+            down.className = 'fa-btn fa-btn-sm';
             down.textContent = '下载';
-            down.onclick = async () => {
-                try { download(await api('audio', { id: entry.id }), `${entry.id}.mp3`); }
-                catch (e) { log('ERROR', e.message); }
+            down.onclick = async e => {
+                e.stopPropagation();
+                try {
+                    const blob = await api('audio', { id: entry.id });
+                    const ext = blob.type.includes('wav') ? 'wav' : blob.type.includes('ogg') ? 'ogg' : 'mp3';
+                    download(blob, `${entry.id}.${ext}`);
+                } catch (err) { log('ERROR', err.message); }
             };
             row.append(info, down);
             list.append(row);
         }
-        log('INFO', `语音库：${data.entries.length} 个音频，上限 ${data.maxFiles}`);
     }
 
     click('library-refresh', refreshLibrary);
@@ -858,6 +1193,7 @@ export function mountApp({ version = '2.0.4', keepOpen = false, reload = () => {
         log('INFO', `保留上限已保存，清理 ${result.removed} 个最旧音频`);
     });
 
+    // --- Inline DOM integration ---
     inline = installInline({
         context: ctx,
         settings,
@@ -902,6 +1238,7 @@ export function mountApp({ version = '2.0.4', keepOpen = false, reload = () => {
         },
     });
 
+    // --- SillyTavern Events ---
     const c = ctx();
     const bindEvent = (eventName, handler) => {
         if (!eventName || !c.eventSource?.on) return;
@@ -938,7 +1275,7 @@ export function mountApp({ version = '2.0.4', keepOpen = false, reload = () => {
         }
     }
     for (const event of ['MORE_MESSAGES_LOADED', 'CHAT_LOADED', 'APP_READY']) {
-        if (c.eventTypes[event]) bindEvent(c.eventTypes[event], inline.schedule);
+        if (c.eventTypes[event]) bindEvent(c.eventTypes[event], () => { ensureWandItem(); inline.schedule(); });
     }
 
     const onAudioPlay = () => { queue.paused = false; };
@@ -950,6 +1287,7 @@ export function mountApp({ version = '2.0.4', keepOpen = false, reload = () => {
         cancelAllAnalyses();
         stopAll();
         clearInterval(progressTimer);
+        wandObserver?.disconnect();
         inline?.disconnect();
         for (const [eventName, handler] of eventBindings) {
             try {
@@ -958,15 +1296,20 @@ export function mountApp({ version = '2.0.4', keepOpen = false, reload = () => {
             } catch {}
         }
         eventBindings.length = 0;
+        document.removeEventListener('keydown', onKeyDown);
         audio.removeEventListener('play', onAudioPlay);
         audio.removeEventListener('pause', onAudioPause);
         window.removeEventListener('pagehide', dispose);
-        root.remove();
+        extCard.remove();
+        studio.remove();
+        document.getElementById('fa-wand-item')?.remove();
         ttsApiKey = '';
         llmApiKey = '';
     }
 
     window.addEventListener('pagehide', dispose);
-    log('INFO', `Fish 对话音声 Next ${version} 已加载${keepOpen ? '（热重载完成）' : ''}。`);
+    switchTab(initialTab);
+    if (openStudioOnMount) openStudio(initialTab);
+    log('INFO', `Fish 对话音声 Next ${version} 已加载${openStudioOnMount ? '（热重载完成）' : ''}。`);
     return dispose;
 }

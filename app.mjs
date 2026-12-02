@@ -74,23 +74,25 @@ export function mountApp({
   <header class="fa-studio-header">
     <div class="fa-studio-brand">
       <div class="fa-brand-icon"><i class="fa-solid fa-headphones"></i></div>
-      <div>
-        <div class="fa-brand-title">Fish 对话音声 Next <span class="fa-pill">v${version}</span></div>
-        <div id="fa-status" class="fa-studio-status">就绪</div>
-      </div>
+      <div class="fa-brand-title"><span>Fish 对话音声</span><span class="fa-pill">v${version}</span></div>
     </div>
     <div class="fa-studio-head-actions">
-      <button id="fa-hot-reload" type="button" class="fa-btn fa-btn-ghost" title="在酒馆更新扩展后点此热重载">🔄 热重载</button>
+      <button id="fa-hot-reload" type="button" class="fa-btn fa-btn-ghost fa-btn-sm" title="在酒馆更新扩展后点此热重载">🔄 热重载</button>
       <button id="fa-studio-close" type="button" class="fa-btn fa-btn-icon" aria-label="关闭控制中心">✕</button>
     </div>
   </header>
 
+  <div class="fa-status-strip">
+    <span class="fa-status-dot"></span>
+    <span id="fa-status" class="fa-studio-status">就绪</span>
+  </div>
+
   <nav class="fa-studio-tabs" role="tablist">
-    <button type="button" class="fa-tab-btn" data-tab="dashboard">⚡ 控制台</button>
-    <button type="button" class="fa-tab-btn" data-tab="llm">🧠 旁路与提示词</button>
-    <button type="button" class="fa-tab-btn" data-tab="tts">🎙 语音与音色</button>
-    <button type="button" class="fa-tab-btn" data-tab="debug">🔍 请求检视</button>
-    <button type="button" class="fa-tab-btn" data-tab="library">💾 语音库与日志</button>
+    <button type="button" class="fa-tab-btn" data-tab="dashboard"><span class="fa-tab-ic">⚡</span><span class="fa-tab-tx">控制台</span></button>
+    <button type="button" class="fa-tab-btn" data-tab="llm"><span class="fa-tab-ic">🧠</span><span class="fa-tab-tx">提示词</span></button>
+    <button type="button" class="fa-tab-btn" data-tab="tts"><span class="fa-tab-ic">🎙</span><span class="fa-tab-tx">音色</span></button>
+    <button type="button" class="fa-tab-btn" data-tab="debug"><span class="fa-tab-ic">🔍</span><span class="fa-tab-tx">检视</span></button>
+    <button type="button" class="fa-tab-btn" data-tab="library"><span class="fa-tab-ic">💾</span><span class="fa-tab-tx">语音库</span></button>
   </nav>
 
   <div class="fa-studio-body">
@@ -135,8 +137,8 @@ export function mountApp({
     <!-- TAB 2: Sidecar LLM & Prompt Studio -->
     <section class="fa-tab-pane" data-pane="llm" hidden>
       <div class="fa-card">
-        <div class="fa-card-head">
-          <div class="fa-card-title">独立旁路 LLM 接口（OpenAI 兼容）</div>
+        <div class="fa-card-head fa-nowrap-head">
+          <div class="fa-card-title">旁路 LLM 接口</div>
           <button id="fa-llm-test" type="button" class="fa-btn fa-btn-primary fa-btn-sm">⚡ 测试连通</button>
         </div>
         <div class="fa-grid-2">
@@ -156,21 +158,21 @@ export function mountApp({
           </label>
           <button id="fa-llm-key-save" type="button" class="fa-btn">💾 保存 Key</button>
         </div>
-        <div class="fa-grid-3">
+        <label class="fa-field">
+          <span>输出语音语言</span>
+          <select id="fa-language" class="fa-input">
+            <option value="ja">日语 (ja) · 推荐</option>
+            <option value="zh">中文 (zh)</option>
+            <option value="en">英语 (en)</option>
+          </select>
+        </label>
+        <div class="fa-grid-2-tight">
           <label class="fa-field">
-            <span>输出语音语言</span>
-            <select id="fa-language" class="fa-input">
-              <option value="ja">日语 (ja) · 推荐</option>
-              <option value="zh">中文 (zh)</option>
-              <option value="en">英语 (en)</option>
-            </select>
-          </label>
-          <label class="fa-field">
-            <span>附带上下文条数（0–6）</span>
+            <span>上下文条数（0–6）</span>
             <input id="fa-llm-ctx" type="number" min="0" max="6" class="fa-input">
           </label>
           <label class="fa-field">
-            <span>Temperature（推荐 0.2–0.4）</span>
+            <span>Temperature（0.2–0.4）</span>
             <input id="fa-llm-temp" type="number" min="0" max="1.5" step="0.1" class="fa-input">
           </label>
         </div>
@@ -247,35 +249,35 @@ export function mountApp({
       </div>
 
       <div class="fa-card">
-        <div class="fa-card-head">
-          <div class="fa-card-title">官网 1:1 音质与采样参数</div>
-          <span class="fa-pill">默认对齐官网 Drama 3 控制台</span>
+        <div class="fa-card-head fa-nowrap-head">
+          <div class="fa-card-title">音质与采样参数</div>
+          <span class="fa-pill">官网 Drama 3 对齐</span>
         </div>
-        <div class="fa-grid-3">
+        <div class="fa-grid-2-tight">
           <label class="fa-field">
             <span>音频格式</span>
             <select id="fa-tts-format" class="fa-input">
-              <option value="mp3">MP3（推荐，省空间）</option>
-              <option value="wav">WAV（无损，ASMR 细节拉满）</option>
-              <option value="opus">Opus（极小体积）</option>
+              <option value="mp3">MP3（推荐）</option>
+              <option value="wav">WAV（无损）</option>
+              <option value="opus">Opus（极小）</option>
             </select>
           </label>
           <label class="fa-field">
             <span>MP3 码率</span>
             <select id="fa-tts-bitrate" class="fa-input">
-              <option value="192">192 kbps（高音质推荐）</option>
+              <option value="192">192 kbps（高）</option>
               <option value="128">128 kbps（标准）</option>
-              <option value="64">64 kbps（省流量）</option>
-            </select>
-          </label>
-          <label class="fa-field">
-            <span>延迟策略（latency）</span>
-            <select id="fa-tts-latency" class="fa-input">
-              <option value="balanced">balanced（官网默认）</option>
-              <option value="normal">normal（稳态）</option>
+              <option value="64">64 kbps（省流）</option>
             </select>
           </label>
         </div>
+        <label class="fa-field">
+          <span>延迟策略（latency）</span>
+          <select id="fa-tts-latency" class="fa-input">
+            <option value="balanced">balanced（官网默认）</option>
+            <option value="normal">normal（稳态）</option>
+          </select>
+        </label>
         <label class="fa-field fa-mt-8">
           <div class="fa-range-head"><span>语速（1.00 = 官网原速，不发额外 prosody）</span><strong id="fa-tts-speed-val">1.00x</strong></div>
           <input id="fa-tts-speed" type="range" min="0.5" max="2.0" step="0.05" class="fa-range">

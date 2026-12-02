@@ -550,7 +550,22 @@ select.fa-input option {
     color: #5eead4 !important;
     border: 1px solid rgba(94, 234, 212, 0.35) !important;
 }
+.fa-cat-ctrl { display: flex; flex-direction: column; gap: 8px; }
 .fa-cat-ctrl[hidden] { display: none !important; }
+.fa-import-box {
+    border: 1px dashed rgba(148, 163, 184, 0.25);
+    border-radius: 9px;
+    padding: 7px 10px;
+    background: rgba(15, 23, 42, 0.45);
+}
+.fa-import-box summary {
+    cursor: pointer;
+    font-size: 12px;
+    color: #94a3b8;
+    font-weight: 600;
+    user-select: none;
+}
+.fa-import-box[open] summary { color: #5eead4; margin-bottom: 4px; }
 .fa-lang-select { width: auto !important; min-width: 96px; flex: 0 0 auto; }
 .fa-catalog-grid {
     display: grid;

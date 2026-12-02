@@ -1,5 +1,5 @@
 export function mountApp({
-    version = '2.2.0',
+    version = '2.3.1',
     openStudioOnMount = false,
     initialTab = 'dashboard',
     reload = () => {},
@@ -13,7 +13,7 @@ export function mountApp({
         player: { SpeechQueue },
         preview: { defaultVoicePreview },
         synthesis: { SynthesisQueue },
-        voiceCatalog: { fetchVoiceById, listVoices },
+        voiceCatalog: { extractVoiceId, fetchVoiceById, listLikedVoices, listMarkedVoices, listVoices, parseImportedVoices },
     } = modules;
 
     const ctx = () => SillyTavern.getContext();
@@ -355,10 +355,22 @@ export function mountApp({
         </div>
 
         <div id="fa-cat-ctrl-favorites" class="fa-cat-ctrl">
-          <div class="fa-row fa-field-inline">
-            <input id="fa-fav-add-id" class="fa-input fa-flex-1" placeholder="粘贴 32 位音色 ID 自动拉取头像与名字并收藏">
-            <button id="fa-fav-add-btn" type="button" class="fa-btn fa-btn-primary fa-btn-sm">＋ 拉取收藏</button>
+          <div class="fa-row">
+            <button id="fa-sync-marks" type="button" class="fa-btn fa-btn-primary fa-btn-sm">☁️ 同步官网收藏</button>
+            <button id="fa-sync-likes" type="button" class="fa-btn fa-btn-ghost fa-btn-sm">❤️ 同步官网点赞</button>
           </div>
+          <div class="fa-row fa-field-inline">
+            <input id="fa-fav-add-id" class="fa-input fa-flex-1" placeholder="粘贴 32 位音色 ID 或 fish.audio 链接">
+            <button id="fa-fav-add-btn" type="button" class="fa-btn fa-btn-sm">＋ 拉取收藏</button>
+          </div>
+          <details id="fa-import-details" class="fa-import-box">
+            <summary>📋 批量粘贴 ID / 官网 JSON 一键导入</summary>
+            <textarea id="fa-import-text" class="fa-textarea fa-mt-4" rows="3" placeholder="支持粘贴：① 多个音色 ID 或 fish.audio 链接；② Fish 官网 DevTools 中 marks / likes 接口的完整 Response JSON"></textarea>
+            <div class="fa-row fa-mt-4">
+              <button id="fa-import-btn" type="button" class="fa-btn fa-btn-primary fa-btn-sm">📥 解析并导入收藏库</button>
+              <small class="fa-muted">粘贴官网 JSON 时可直接还原全部名称、头像与试听链接</small>
+            </div>
+          </details>
         </div>
 
         <div id="fa-cat-ctrl-mine" class="fa-cat-ctrl" hidden>
@@ -1591,7 +1603,7 @@ export function mountApp({
         let emptyHint = '';
         if (currentCatalogView === 'favorites') {
             items = settings.voiceFavorites.map(id => settings.voiceMetaCache[id] || { id, title: id.slice(0, 12) + '…', languages: [] });
-            emptyHint = '收藏库还是空的：可在上方粘贴 32 位音色 ID 拉取收藏，或切到“我创建的 / 官网搜索”挑选收藏。';
+            emptyHint = '收藏库还是空的：点上方“☁️ 同步官网收藏”拉取 Fish 官网收藏，或粘贴 ID / 链接添加。';
         } else if (currentCatalogView === 'mine') {
             items = myCreatedVoices;
             emptyHint = '点上方“🔄 同步我创建的音色”拉取你账号创建的公/私密音色。';
@@ -1637,19 +1649,87 @@ export function mountApp({
         log('INFO', '音色名称与头像已更新');
     });
 
-    click('fav-add-btn', async () => {
-        const rawId = $('fav-add-id').value.trim();
-        if (!rawId) throw new Error('请先粘贴 32 位音色 ID');
-        log('INFO', `正在拉取音色 ${rawId} 的名称与头像…`);
-        const meta = await ensureVoiceMeta(rawId, { force: true, silent: false });
-        if (!settings.voiceFavorites.includes(meta.id)) {
-            settings.voiceFavorites.unshift(meta.id);
-            save();
+    function mergeIntoFavorites(metas) {
+        let added = 0;
+        const incomingIds = [];
+        for (const meta of metas) {
+            if (!meta?.id) continue;
+            cacheVoiceMeta(meta);
+            incomingIds.push(meta.id);
+            if (!settings.voiceFavorites.includes(meta.id)) added += 1;
         }
-        $('fav-add-id').value = '';
+        const rest = settings.voiceFavorites.filter(id => !incomingIds.includes(id));
+        settings.voiceFavorites = [...new Set([...incomingIds, ...rest])];
+        save();
+        renderDefaultVoiceMeta();
         refreshAllVoiceRowVisuals();
         renderCatalogGrid();
+        return { synced: incomingIds.length, added };
+    }
+
+    async function runOfficialCollectionSync(kind) {
+        const label = kind === 'likes' ? '官网点赞' : '官网收藏';
+        const fetcherFn = kind === 'likes' ? listLikedVoices : listMarkedVoices;
+        log('INFO', `正在从 Fish Audio 同步你的${label}…`);
+        try {
+            const res = await fetcherFn({
+                baseUrl: settings.baseUrl,
+                apiKey: ttsApiKey,
+                useProxy: settings.ttsUseProxy !== false,
+                pageSize: 30,
+                maxPages: 5,
+            });
+            if (!res.items.length) {
+                log('INFO', `同步完成：你的 Fish Audio ${label}目前为空`);
+                return;
+            }
+            const { synced, added } = mergeIntoFavorites(res.items);
+            log('INFO', `已同步 ${synced} 个${label}音色（新增收藏 ${added} 个）`);
+        } catch (err) {
+            if (err?.status === 401 || err?.status === 403) {
+                const details = $('import-details');
+                if (details) details.open = true;
+            }
+            throw err;
+        }
+    }
+
+    click('sync-marks', () => runOfficialCollectionSync('marks'));
+    click('sync-likes', () => runOfficialCollectionSync('likes'));
+
+    click('fav-add-btn', async () => {
+        const rawInput = $('fav-add-id').value.trim();
+        const voiceId = extractVoiceId(rawInput);
+        if (!voiceId) throw new Error('请先粘贴 32 位音色 ID 或 fish.audio 链接');
+        log('INFO', `正在拉取音色 ${voiceId} 的名称与头像…`);
+        const meta = await ensureVoiceMeta(voiceId, { force: true, silent: false });
+        mergeIntoFavorites([meta]);
+        $('fav-add-id').value = '';
         log('INFO', `已拉取并收藏音色「${meta.title}」`);
+    });
+
+    click('import-btn', async () => {
+        const raw = $('import-text').value.trim();
+        if (!raw) throw new Error('请先粘贴音色 ID、链接或官网 marks/likes 的 Response JSON');
+        const { metas, idsOnly } = parseImportedVoices(raw);
+        if (metas.length) {
+            const { synced, added } = mergeIntoFavorites(metas);
+            $('import-text').value = '';
+            const details = $('import-details');
+            if (details) details.open = false;
+            log('INFO', `已从 JSON 导入 ${synced} 个音色（新增收藏 ${added} 个，含名称与头像）`);
+            return;
+        }
+        if (!idsOnly.length) throw new Error('未识别到有效的 32 位音色 ID 或 Fish JSON 数据');
+        log('INFO', `识别到 ${idsOnly.length} 个音色 ID，正在批量拉取名称与头像…`);
+        const results = await Promise.allSettled(idsOnly.map(id => ensureVoiceMeta(id, { force: true, silent: true })));
+        const resolved = results
+            .map((r, i) => (r.status === 'fulfilled' && r.value ? r.value : { id: idsOnly[i], title: idsOnly[i].slice(0, 12) + '…', languages: [] }));
+        const { synced, added } = mergeIntoFavorites(resolved);
+        $('import-text').value = '';
+        const details = $('import-details');
+        if (details) details.open = false;
+        log('INFO', `已批量导入 ${synced} 个音色（新增收藏 ${added} 个）`);
     });
 
     click('mine-sync', async () => {

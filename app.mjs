@@ -13,6 +13,7 @@ export function mountApp({
         player: { SpeechQueue },
         preview: { defaultVoicePreview },
         synthesis: { SynthesisQueue },
+        voiceCatalog: { fetchVoiceById, listVoices },
     } = modules;
 
     const ctx = () => SillyTavern.getContext();
@@ -30,6 +31,8 @@ export function mountApp({
         settings.schemaVersion = 220;
     }
     settings.browserLibraryId ||= crypto.randomUUID();
+    if (!Array.isArray(settings.voiceFavorites)) settings.voiceFavorites = [];
+    if (!settings.voiceMetaCache || typeof settings.voiceMetaCache !== 'object') settings.voiceMetaCache = {};
     ctx().saveSettingsDebounced();
 
     const browserStore = new BrowserAudioStore(settings.browserLibraryId);
@@ -38,6 +41,13 @@ export function mountApp({
 
     const audio = new Audio();
     audio.preload = 'auto';
+    const sampleAudio = new Audio();
+    sampleAudio.preload = 'none';
+    let playingSampleId = '';
+    let currentCatalogView = 'favorites';
+    let myCreatedVoices = [];
+    let searchResultVoices = [];
+    const inflightMeta = new Map();
     const logs = [];
     const debugRecords = [];
     const seenAuto = new Map();
@@ -301,14 +311,18 @@ export function mountApp({
       </div>
 
       <div class="fa-card">
-        <div class="fa-card-head">
+        <div class="fa-card-head fa-nowrap-head">
           <div class="fa-card-title">默认音色与角色绑定</div>
-          <button id="fa-preview-default" type="button" class="fa-btn fa-btn-primary fa-btn-sm">▶ 试听默认音色</button>
+          <div class="fa-row">
+            <button id="fa-refresh-metas" type="button" class="fa-btn fa-btn-ghost fa-btn-sm" title="从 Fish 官网拉取所有已填 ID 的音色名称与头像">🔄 识别音色名</button>
+            <button id="fa-preview-default" type="button" class="fa-btn fa-btn-primary fa-btn-sm">▶ 试听默认</button>
+          </div>
         </div>
         <label class="fa-field">
           <span>默认音色 ID（未单独绑定音色的角色自动使用此音色）</span>
           <input id="fa-default" class="fa-input" placeholder="例如：4fc5826839014ca2acc77a408aa3260d">
         </label>
+        <div id="fa-default-meta" class="fa-voice-meta-strip"></div>
         <div id="fa-voices" class="fa-voice-list"></div>
         <div class="fa-row">
           <button id="fa-add" type="button" class="fa-btn fa-btn-sm">＋ 添加角色</button>
@@ -321,6 +335,53 @@ export function mountApp({
           <span>屏蔽角色名（每行一个，精确匹配）</span>
           <textarea id="fa-block-names" class="fa-textarea" rows="2" placeholder="例如：旁白"></textarea>
         </label>
+      </div>
+
+      <div class="fa-card">
+        <div class="fa-card-head fa-nowrap-head">
+          <div class="fa-card-title">🎧 Fish Audio 音色库</div>
+          <span class="fa-pill">免费原声试听</span>
+        </div>
+        <div class="fa-row fa-field-inline">
+          <label class="fa-field fa-flex-1">
+            <span>点卡片“🔗 绑定”时的目标角色</span>
+            <select id="fa-bind-target" class="fa-input"></select>
+          </label>
+        </div>
+        <div class="fa-subtabs">
+          <button type="button" class="fa-subtab-btn is-active" data-cview="favorites">⭐ 我的收藏库</button>
+          <button type="button" class="fa-subtab-btn" data-cview="mine">👤 我创建的</button>
+          <button type="button" class="fa-subtab-btn" data-cview="discover">🌐 官网搜索</button>
+        </div>
+
+        <div id="fa-cat-ctrl-favorites" class="fa-cat-ctrl">
+          <div class="fa-row fa-field-inline">
+            <input id="fa-fav-add-id" class="fa-input fa-flex-1" placeholder="粘贴 32 位音色 ID 自动拉取头像与名字并收藏">
+            <button id="fa-fav-add-btn" type="button" class="fa-btn fa-btn-primary fa-btn-sm">＋ 拉取收藏</button>
+          </div>
+        </div>
+
+        <div id="fa-cat-ctrl-mine" class="fa-cat-ctrl" hidden>
+          <div class="fa-row">
+            <button id="fa-mine-sync" type="button" class="fa-btn fa-btn-primary fa-btn-sm">🔄 同步我创建的音色（含私密克隆）</button>
+            <small class="fa-muted">直接使用已填 Fish API Key，无需重新登录</small>
+          </div>
+        </div>
+
+        <div id="fa-cat-ctrl-discover" class="fa-cat-ctrl" hidden>
+          <div class="fa-row fa-field-inline">
+            <input id="fa-search-q" class="fa-input fa-flex-1" placeholder="输入角色/声优/风格关键词（留空看热门榜）">
+            <select id="fa-search-lang" class="fa-input fa-lang-select">
+              <option value="ja">日语 ja</option>
+              <option value="zh">中文 zh</option>
+              <option value="en">英语 en</option>
+              <option value="">全部语言</option>
+            </select>
+            <button id="fa-search-btn" type="button" class="fa-btn fa-btn-primary fa-btn-sm">🔍 搜索</button>
+          </div>
+        </div>
+
+        <div id="fa-catalog-grid" class="fa-catalog-grid"></div>
       </div>
     </section>
 
@@ -387,6 +448,12 @@ export function mountApp({
             pane.hidden = pane.dataset.pane !== target;
         }
         if (target === 'llm') syncPromptTextarea();
+        if (target === 'tts') {
+            refreshBindTargetSelect();
+            renderDefaultVoiceMeta();
+            renderCatalogGrid();
+            void resolveAllBoundVoiceMetas({ silent: true });
+        }
         if (target === 'library') void refreshLibrary().catch(() => {});
     }
 
@@ -1092,36 +1159,554 @@ export function mountApp({
         synthesizeMessageById(id);
     });
 
-    // --- Voices binding ---
+    // --- Voice Catalog & Visual Voice Bindings ---
+    function createAvatarEl(meta, fallbackLabel = '?') {
+        const wrap = document.createElement('div');
+        wrap.className = 'fa-avatar';
+        const letter = String(meta?.title || fallbackLabel || '?').trim().slice(0, 1).toUpperCase() || '?';
+        const showLetter = () => {
+            wrap.replaceChildren();
+            wrap.textContent = letter;
+        };
+        if (meta?.coverImage) {
+            const img = document.createElement('img');
+            img.src = meta.coverImage;
+            img.alt = meta.title || '';
+            img.loading = 'lazy';
+            img.referrerPolicy = 'no-referrer';
+            img.onerror = showLetter;
+            wrap.append(img);
+        } else {
+            showLetter();
+        }
+        return wrap;
+    }
+
+    function stopSampleAudio() {
+        sampleAudio.pause();
+        sampleAudio.removeAttribute('src');
+        playingSampleId = '';
+        renderCatalogGrid();
+        renderDefaultVoiceMeta();
+        refreshAllVoiceRowVisuals();
+    }
+
+    sampleAudio.addEventListener('ended', stopSampleAudio);
+    sampleAudio.addEventListener('error', () => {
+        if (playingSampleId) log('WARN', '该音色官网原声样本无法直接播放（可能被跨域拦截），可点“试听默认”试听');
+        stopSampleAudio();
+    });
+
+    async function toggleSamplePlay(meta) {
+        if (!meta?.sampleUrl) {
+            log('WARN', '该音色暂无官网免费原声样本，可设为默认后点“试听默认”');
+            return;
+        }
+        if (playingSampleId === meta.id) {
+            stopSampleAudio();
+            return;
+        }
+        queue.stop();
+        playingSampleId = meta.id;
+        sampleAudio.src = meta.sampleUrl;
+        renderCatalogGrid();
+        renderDefaultVoiceMeta();
+        refreshAllVoiceRowVisuals();
+        try {
+            await sampleAudio.play();
+        } catch {
+            log('WARN', '浏览器拦截了样本播放，请重试');
+            stopSampleAudio();
+        }
+    }
+
+    function cacheVoiceMeta(meta) {
+        if (!meta?.id) return null;
+        settings.voiceMetaCache[meta.id] = meta;
+        const keys = Object.keys(settings.voiceMetaCache);
+        if (keys.length > 300) {
+            const keep = new Set([settings.defaultVoice, ...Object.values(settings.voices || {}), ...settings.voiceFavorites]);
+            for (const k of keys) {
+                if (!keep.has(k) && Object.keys(settings.voiceMetaCache).length > 250) {
+                    delete settings.voiceMetaCache[k];
+                }
+            }
+        }
+        save();
+        return meta;
+    }
+
+    async function ensureVoiceMeta(id, { force = false, silent = true } = {}) {
+        const cleanId = String(id || '').trim();
+        if (!cleanId) return null;
+        const cached = settings.voiceMetaCache[cleanId];
+        if (!force && cached && (Date.now() - (cached.fetchedAt || 0) < 7 * 86400 * 1000)) {
+            return cached;
+        }
+        if (!ttsApiKey) {
+            if (!silent) throw new Error('请先填写 Fish API Key');
+            return cached || null;
+        }
+        if (inflightMeta.has(cleanId)) return inflightMeta.get(cleanId);
+        const promise = fetchVoiceById(cleanId, {
+            baseUrl: settings.baseUrl,
+            apiKey: ttsApiKey,
+            useProxy: settings.ttsUseProxy !== false,
+        }).then(meta => {
+            cacheVoiceMeta(meta);
+            renderDefaultVoiceMeta();
+            refreshAllVoiceRowVisuals();
+            renderCatalogGrid();
+            return meta;
+        }).catch(err => {
+            if (!silent) throw err;
+            return cached || null;
+        }).finally(() => {
+            inflightMeta.delete(cleanId);
+        });
+        inflightMeta.set(cleanId, promise);
+        return promise;
+    }
+
+    async function resolveAllBoundVoiceMetas({ force = false, silent = true } = {}) {
+        const ids = new Set();
+        if (settings.defaultVoice) ids.add(settings.defaultVoice);
+        for (const v of Object.values(settings.voices || {})) {
+            const vid = typeof v === 'string' ? v : v?.default;
+            if (vid) ids.add(vid);
+        }
+        for (const row of $('voices').children) {
+            const vid = row.querySelector('.fa-voice-id-input')?.value.trim();
+            if (vid) ids.add(vid);
+        }
+        for (const fav of settings.voiceFavorites) if (fav) ids.add(fav);
+        const list = [...ids];
+        for (const id of list) {
+            await ensureVoiceMeta(id, { force, silent });
+        }
+    }
+
+    function getCatalogOptionsList() {
+        const ids = [];
+        const seen = new Set();
+        const push = id => {
+            const clean = String(id || '').trim();
+            if (!clean || seen.has(clean)) return;
+            seen.add(clean);
+            ids.push(clean);
+        };
+        for (const id of settings.voiceFavorites) push(id);
+        for (const m of myCreatedVoices) push(m.id);
+        push(settings.defaultVoice);
+        for (const id of Object.keys(settings.voiceMetaCache || {})) push(id);
+        return ids.map(id => settings.voiceMetaCache[id] || { id, title: id.slice(0, 10) + '…', languages: [] });
+    }
+
+    function populateVoicePickerSelect(selectEl, currentId) {
+        const opts = getCatalogOptionsList();
+        selectEl.replaceChildren();
+        const blank = document.createElement('option');
+        blank.value = '';
+        blank.textContent = '从音色库选择（留空用默认）';
+        selectEl.append(blank);
+        for (const meta of opts) {
+            const opt = document.createElement('option');
+            opt.value = meta.id;
+            const langTag = meta.languages?.length ? ` [${meta.languages.slice(0, 2).join('/')}]` : '';
+            opt.textContent = `${meta.title}${langTag}`;
+            if (meta.id === currentId) opt.selected = true;
+            selectEl.append(opt);
+        }
+        if (currentId && !opts.some(o => o.id === currentId)) {
+            const custom = document.createElement('option');
+            custom.value = currentId;
+            custom.textContent = `未命名 (${currentId.slice(0, 8)}…)`;
+            custom.selected = true;
+            selectEl.append(custom);
+        }
+    }
+
+    function renderVoiceMetaStrip(container, id, emptyText = '未填写默认音色 ID') {
+        if (!container) return;
+        const cleanId = String(id || '').trim();
+        container.replaceChildren();
+        if (!cleanId) {
+            const hint = document.createElement('span');
+            hint.className = 'fa-muted';
+            hint.textContent = emptyText;
+            container.append(hint);
+            return;
+        }
+        const meta = settings.voiceMetaCache[cleanId];
+        container.append(createAvatarEl(meta, cleanId));
+        const info = document.createElement('div');
+        info.className = 'fa-meta-info';
+        const title = document.createElement('div');
+        title.className = 'fa-meta-title';
+        title.textContent = meta?.title || '未识别音色（点“识别音色名”拉取）';
+        const sub = document.createElement('div');
+        sub.className = 'fa-meta-sub';
+        const langs = meta?.languages?.length ? meta.languages.join('/').toUpperCase() + ' · ' : '';
+        sub.textContent = `${langs}${cleanId.slice(0, 12)}…`;
+        info.append(title, sub);
+        container.append(info);
+
+        if (meta?.sampleUrl) {
+            const playBtn = document.createElement('button');
+            playBtn.type = 'button';
+            playBtn.className = 'fa-btn fa-btn-ghost fa-btn-sm';
+            playBtn.textContent = playingSampleId === cleanId ? '⏹ 停止' : '▶ 原声';
+            playBtn.onclick = e => { e.stopPropagation(); void toggleSamplePlay(meta); };
+            container.append(playBtn);
+        }
+    }
+
+    function renderDefaultVoiceMeta() {
+        renderVoiceMetaStrip($('default-meta'), settings.defaultVoice, '请填写默认音色 ID，或在下方音色库点“设为默认”');
+    }
+
+    function refreshAllVoiceRowVisuals() {
+        for (const row of $('voices').children) {
+            const idInput = row.querySelector('.fa-voice-id-input');
+            const strip = row.querySelector('.fa-voice-row-meta');
+            const picker = row.querySelector('.fa-voice-picker');
+            const vid = idInput?.value.trim() || '';
+            if (strip) renderVoiceMetaStrip(strip, vid, '跟随默认音色');
+            if (picker) populateVoicePickerSelect(picker, vid);
+        }
+    }
+
+    function refreshBindTargetSelect() {
+        const sel = $('bind-target');
+        if (!sel) return;
+        const prev = sel.value;
+        const names = new Set(collectKnownSpeakers());
+        for (const row of $('voices').children) {
+            const n = row.querySelector('.fa-voice-name-input')?.value.trim();
+            if (n) names.add(n);
+        }
+        sel.replaceChildren();
+        const list = [...names];
+        if (!list.length) {
+            const opt = document.createElement('option');
+            opt.value = '';
+            opt.textContent = '（请先添加角色或进入聊天）';
+            sel.append(opt);
+            return;
+        }
+        for (const name of list) {
+            const opt = document.createElement('option');
+            opt.value = name;
+            opt.textContent = name;
+            sel.append(opt);
+        }
+        if (prev && names.has(prev)) sel.value = prev;
+        else if (ctx().name2 && names.has(ctx().name2)) sel.value = ctx().name2;
+    }
+
     function addVoiceRow(name = '', voice = '') {
         const row = document.createElement('div');
-        row.className = 'fa-voice';
+        row.className = 'fa-voice-card';
+
+        const top = document.createElement('div');
+        top.className = 'fa-row';
         const nameInput = document.createElement('input');
-        nameInput.className = 'fa-input';
-        nameInput.placeholder = '角色名';
+        nameInput.className = 'fa-input fa-flex-1 fa-voice-name-input';
+        nameInput.placeholder = '角色名（与聊天中角色一致）';
         nameInput.value = name;
-        const voiceInput = document.createElement('input');
-        voiceInput.className = 'fa-input';
-        voiceInput.placeholder = '音色 ID（留空用默认音色）';
-        voiceInput.value = voice;
+        nameInput.addEventListener('input', refreshBindTargetSelect);
+
         const remove = document.createElement('button');
         remove.type = 'button';
         remove.className = 'fa-btn fa-btn-ghost fa-btn-sm';
         remove.textContent = '删除';
-        remove.onclick = e => { e.stopPropagation(); row.remove(); };
-        row.append(nameInput, voiceInput, remove);
+        remove.onclick = e => { e.stopPropagation(); row.remove(); refreshBindTargetSelect(); };
+        top.append(nameInput, remove);
+
+        const strip = document.createElement('div');
+        strip.className = 'fa-voice-meta-strip fa-voice-row-meta';
+
+        const bottom = document.createElement('div');
+        bottom.className = 'fa-grid-2-tight';
+        const picker = document.createElement('select');
+        picker.className = 'fa-input fa-voice-picker';
+        const idInput = document.createElement('input');
+        idInput.className = 'fa-input fa-voice-id-input';
+        idInput.placeholder = '音色 ID（留空用默认）';
+        idInput.value = voice;
+
+        picker.addEventListener('change', () => {
+            idInput.value = picker.value;
+            renderVoiceMetaStrip(strip, idInput.value, '跟随默认音色');
+            if (idInput.value) void ensureVoiceMeta(idInput.value, { silent: true });
+        });
+        idInput.addEventListener('change', () => {
+            const vid = idInput.value.trim();
+            populateVoicePickerSelect(picker, vid);
+            renderVoiceMetaStrip(strip, vid, '跟随默认音色');
+            if (vid.length >= 16) void ensureVoiceMeta(vid, { silent: true });
+        });
+
+        bottom.append(picker, idInput);
+        row.append(top, strip, bottom);
         $('voices').append(row);
+
+        populateVoicePickerSelect(picker, voice);
+        renderVoiceMetaStrip(strip, voice, '跟随默认音色');
+        refreshBindTargetSelect();
+        return row;
     }
+
+    function bindVoiceToCharacter(speakerName, voiceId, meta) {
+        const cleanSpeaker = String(speakerName || '').trim();
+        const cleanVoice = String(voiceId || '').trim();
+        if (!cleanSpeaker) throw new Error('请先在“目标角色”里选择或添加一个角色');
+        if (meta) cacheVoiceMeta(meta);
+
+        let targetRow = [...$('voices').children].find(
+            r => r.querySelector('.fa-voice-name-input')?.value.trim() === cleanSpeaker,
+        );
+        if (!targetRow) targetRow = addVoiceRow(cleanSpeaker, cleanVoice);
+        else {
+            const idInput = targetRow.querySelector('.fa-voice-id-input');
+            idInput.value = cleanVoice;
+        }
+        settings.voices[cleanSpeaker] = cleanVoice;
+        stopAll();
+        save();
+        refreshAllVoiceRowVisuals();
+        log('INFO', `已将音色「${meta?.title || cleanVoice.slice(0, 8)}」绑定给角色「${cleanSpeaker}」`);
+    }
+
+    function toggleFavorite(meta) {
+        if (!meta?.id) return;
+        cacheVoiceMeta(meta);
+        const idx = settings.voiceFavorites.indexOf(meta.id);
+        if (idx >= 0) {
+            settings.voiceFavorites.splice(idx, 1);
+            log('INFO', `已从收藏库移除「${meta.title}」`);
+        } else {
+            settings.voiceFavorites.unshift(meta.id);
+            log('INFO', `已收藏音色「${meta.title}」`);
+        }
+        save();
+        refreshAllVoiceRowVisuals();
+        renderCatalogGrid();
+    }
+
+    function renderCatalogCard(meta) {
+        const card = document.createElement('div');
+        card.className = 'fa-cat-card';
+
+        const head = document.createElement('div');
+        head.className = 'fa-cat-head';
+        head.append(createAvatarEl(meta, meta.id));
+
+        const info = document.createElement('div');
+        info.className = 'fa-cat-info';
+        const title = document.createElement('div');
+        title.className = 'fa-cat-title';
+        title.textContent = meta.title;
+        title.title = `${meta.title} (${meta.id})`;
+
+        const badges = document.createElement('div');
+        badges.className = 'fa-cat-badges';
+        for (const lang of (meta.languages || []).slice(0, 3)) {
+            const b = document.createElement('span');
+            b.className = 'fa-mini-tag';
+            b.textContent = lang.toUpperCase();
+            badges.append(b);
+        }
+        if (meta.visibility === 'private') {
+            const b = document.createElement('span');
+            b.className = 'fa-mini-tag fa-tag-private';
+            b.textContent = '私密';
+            badges.append(b);
+        }
+        if (meta.taskCount > 0) {
+            const c = document.createElement('span');
+            c.className = 'fa-muted';
+            c.textContent = meta.taskCount >= 1000 ? `${(meta.taskCount / 1000).toFixed(1)}k次` : `${meta.taskCount}次`;
+            badges.append(c);
+        }
+        info.append(title, badges);
+        head.append(info);
+
+        const actions = document.createElement('div');
+        actions.className = 'fa-cat-actions';
+
+        if (meta.sampleUrl) {
+            const playBtn = document.createElement('button');
+            playBtn.type = 'button';
+            playBtn.className = 'fa-btn fa-btn-ghost fa-btn-sm';
+            playBtn.textContent = playingSampleId === meta.id ? '⏹ 停' : '▶ 原声';
+            playBtn.onclick = e => { e.stopPropagation(); void toggleSamplePlay(meta); };
+            actions.append(playBtn);
+        }
+
+        const defBtn = document.createElement('button');
+        defBtn.type = 'button';
+        defBtn.className = 'fa-btn fa-btn-sm';
+        defBtn.textContent = settings.defaultVoice === meta.id ? '✓ 默认' : '设为默认';
+        defBtn.onclick = e => {
+            e.stopPropagation();
+            cacheVoiceMeta(meta);
+            settings.defaultVoice = meta.id;
+            $('default').value = meta.id;
+            stopAll();
+            save();
+            renderDefaultVoiceMeta();
+            renderCatalogGrid();
+            log('INFO', `已将「${meta.title}」设为默认音色`);
+        };
+        actions.append(defBtn);
+
+        const bindBtn = document.createElement('button');
+        bindBtn.type = 'button';
+        bindBtn.className = 'fa-btn fa-btn-primary fa-btn-sm';
+        bindBtn.textContent = '🔗 绑定';
+        bindBtn.onclick = e => {
+            e.stopPropagation();
+            try { bindVoiceToCharacter($('bind-target').value, meta.id, meta); }
+            catch (err) { log('ERROR', err.message); }
+        };
+        actions.append(bindBtn);
+
+        const isFav = settings.voiceFavorites.includes(meta.id);
+        const favBtn = document.createElement('button');
+        favBtn.type = 'button';
+        favBtn.className = 'fa-btn fa-btn-ghost fa-btn-sm';
+        favBtn.textContent = isFav ? '★ 已藏' : '☆ 收藏';
+        favBtn.onclick = e => { e.stopPropagation(); toggleFavorite(meta); };
+        actions.append(favBtn);
+
+        card.append(head, actions);
+        return card;
+    }
+
+    function renderCatalogGrid() {
+        const grid = $('catalog-grid');
+        if (!grid) return;
+        let items = [];
+        let emptyHint = '';
+        if (currentCatalogView === 'favorites') {
+            items = settings.voiceFavorites.map(id => settings.voiceMetaCache[id] || { id, title: id.slice(0, 12) + '…', languages: [] });
+            emptyHint = '收藏库还是空的：可在上方粘贴 32 位音色 ID 拉取收藏，或切到“我创建的 / 官网搜索”挑选收藏。';
+        } else if (currentCatalogView === 'mine') {
+            items = myCreatedVoices;
+            emptyHint = '点上方“🔄 同步我创建的音色”拉取你账号创建的公/私密音色。';
+        } else {
+            items = searchResultVoices;
+            emptyHint = '点上方“🔍 搜索”浏览 Fish Audio 官网热门音色（支持直接免费试听原声）。';
+        }
+        if (!items.length) {
+            grid.innerHTML = `<div class="fa-muted fa-cat-empty">${emptyHint}</div>`;
+            return;
+        }
+        const frag = document.createDocumentFragment();
+        for (const meta of items) frag.append(renderCatalogCard(meta));
+        grid.replaceChildren(frag);
+    }
+
+    for (const btn of studio.querySelectorAll('.fa-subtab-btn')) {
+        btn.addEventListener('click', event => {
+            event.stopPropagation();
+            currentCatalogView = btn.dataset.cview;
+            for (const b of studio.querySelectorAll('.fa-subtab-btn')) {
+                b.classList.toggle('is-active', b.dataset.cview === currentCatalogView);
+            }
+            for (const view of ['favorites', 'mine', 'discover']) {
+                const ctrl = $(`cat-ctrl-${view}`);
+                if (ctrl) ctrl.hidden = view !== currentCatalogView;
+            }
+            renderCatalogGrid();
+        });
+    }
+
+    $('default').addEventListener('change', () => {
+        renderDefaultVoiceMeta();
+        if (settings.defaultVoice?.length >= 16) void ensureVoiceMeta(settings.defaultVoice, { silent: true });
+    });
+
+    click('refresh-metas', async () => {
+        log('INFO', '正在从 Fish Audio 官网识别所有音色名称与头像…');
+        await resolveAllBoundVoiceMetas({ force: true, silent: false });
+        renderDefaultVoiceMeta();
+        refreshAllVoiceRowVisuals();
+        renderCatalogGrid();
+        log('INFO', '音色名称与头像已更新');
+    });
+
+    click('fav-add-btn', async () => {
+        const rawId = $('fav-add-id').value.trim();
+        if (!rawId) throw new Error('请先粘贴 32 位音色 ID');
+        log('INFO', `正在拉取音色 ${rawId} 的名称与头像…`);
+        const meta = await ensureVoiceMeta(rawId, { force: true, silent: false });
+        if (!settings.voiceFavorites.includes(meta.id)) {
+            settings.voiceFavorites.unshift(meta.id);
+            save();
+        }
+        $('fav-add-id').value = '';
+        refreshAllVoiceRowVisuals();
+        renderCatalogGrid();
+        log('INFO', `已拉取并收藏音色「${meta.title}」`);
+    });
+
+    click('mine-sync', async () => {
+        log('INFO', '正在同步你账号创建的音色…');
+        const res = await listVoices({
+            baseUrl: settings.baseUrl,
+            apiKey: ttsApiKey,
+            useProxy: settings.ttsUseProxy !== false,
+            selfOnly: true,
+            pageSize: 50,
+        });
+        myCreatedVoices = res.items;
+        for (const m of myCreatedVoices) cacheVoiceMeta(m);
+        refreshAllVoiceRowVisuals();
+        renderCatalogGrid();
+        log('INFO', `同步完成：找到 ${myCreatedVoices.length} 个你创建的音色`);
+    });
+
+    const runCatalogSearch = async () => {
+        const q = $('search-q').value.trim();
+        const lang = $('search-lang').value;
+        log('INFO', `正在搜索官网音色${q ? `「${q}」` : '热门榜'}…`);
+        const res = await listVoices({
+            baseUrl: settings.baseUrl,
+            apiKey: ttsApiKey,
+            useProxy: settings.ttsUseProxy !== false,
+            selfOnly: false,
+            title: q,
+            language: lang,
+            sortBy: 'task_count',
+            pageSize: 24,
+        });
+        searchResultVoices = res.items;
+        for (const m of searchResultVoices) cacheVoiceMeta(m);
+        renderCatalogGrid();
+        log('INFO', `搜索完成：返回 ${searchResultVoices.length} 个音色`);
+    };
+    click('search-btn', runCatalogSearch);
+    $('search-q').addEventListener('keydown', event => {
+        if (event.key === 'Enter') {
+            event.preventDefault();
+            $('search-btn').click();
+        }
+    });
 
     Object.entries(settings.voices || {}).forEach(([name, voice]) => {
         addVoiceRow(name, typeof voice === 'string' ? voice : voice?.default || '');
     });
+    renderDefaultVoiceMeta();
+    refreshBindTargetSelect();
+    renderCatalogGrid();
 
     click('add', () => addVoiceRow());
 
     click('import-speakers', () => {
         const existingNames = new Set(
-            [...$('voices').children].map(r => r.querySelector('input')?.value.trim()).filter(Boolean),
+            [...$('voices').children].map(r => r.querySelector('.fa-voice-name-input')?.value.trim()).filter(Boolean),
         );
         const candidates = collectKnownSpeakers().filter(name => !existingNames.has(name));
         if (!candidates.length) {
@@ -1135,7 +1720,8 @@ export function mountApp({
     click('save-voices', () => {
         const voices = Object.create(null);
         for (const row of $('voices').children) {
-            const [name, voice] = [...row.querySelectorAll('input')].map(x => x.value.trim());
+            const name = row.querySelector('.fa-voice-name-input')?.value.trim() || '';
+            const voice = row.querySelector('.fa-voice-id-input')?.value.trim() || '';
             if (!name && !voice) continue;
             if (!name || Object.hasOwn(voices, name)) throw new Error('角色名不能为空或重复');
             voices[name] = voice;
@@ -1143,6 +1729,7 @@ export function mountApp({
         stopAll();
         settings.voices = voices;
         save();
+        refreshBindTargetSelect();
         log('INFO', '角色音色绑定已保存');
     });
 
@@ -1288,6 +1875,8 @@ export function mountApp({
     function dispose() {
         cancelAllAnalyses();
         stopAll();
+        sampleAudio.pause();
+        sampleAudio.removeAttribute('src');
         clearInterval(progressTimer);
         wandObserver?.disconnect();
         inline?.disconnect();

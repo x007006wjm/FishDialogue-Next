@@ -59,6 +59,7 @@ async function boot({ keepOpen = false, activeTab = 'dashboard' } = {}) {
             player,
             preview,
             synthesis,
+            voiceCatalog,
             appMod,
         ] = await Promise.all([
             fetchVersion(tag),
@@ -69,6 +70,7 @@ async function boot({ keepOpen = false, activeTab = 'dashboard' } = {}) {
             import(`./player.mjs?v=${tag}`),
             import(`./preview.mjs?v=${tag}`),
             import(`./synthesis.mjs?v=${tag}`),
+            import(`./voice-catalog.mjs?v=${tag}`),
             import(`./app.mjs?v=${tag}`),
         ]);
 
@@ -77,7 +79,7 @@ async function boot({ keepOpen = false, activeTab = 'dashboard' } = {}) {
             openStudioOnMount: wasStudioOpen,
             initialTab: prevTab,
             reload: opts => boot({ keepOpen: true, ...opts }),
-            modules: { core, analyzer, browserAudio, inlineMod, player, preview, synthesis },
+            modules: { core, analyzer, browserAudio, inlineMod, player, preview, synthesis, voiceCatalog },
         });
     } finally {
         reloading = false;

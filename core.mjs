@@ -14,6 +14,8 @@ export const DEFAULTS = Object.freeze({
     ttsTopP: 0.7,
     defaultVoice: '',
     voices: {},
+    voiceFavorites: [],
+    voiceMetaCache: {},
     blockEnabled: false,
     blockedNames: '',
 

@@ -19,6 +19,7 @@ export const DEFAULTS = Object.freeze({
     llmTemperature: 0.3,
     llmContextCount: 2,
     llmCustomPrompt: '',
+    llmSystemPromptOverride: '',
     llmStripPatterns: '',
 
     // Workflow & behavior

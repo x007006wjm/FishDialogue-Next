@@ -57,19 +57,25 @@ export function buildCompletionsEndpoint(baseUrl, useProxy = true) {
     };
 }
 
-export function buildAnalysisPrompt({ language = 'ja', knownSpeakers = [], charName = '', userName = '', ignoreUser = false, ttsModel = 's2.1-pro-free', customPrompt = '' } = {}) {
+export function buildDefaultSystemPromptTemplate({ language = 'ja', ttsModel = 's2.1-pro-free' } = {}) {
     const spec = LANGUAGE_SPEC[language] || LANGUAGE_SPEC.ja;
     const drama3 = isDrama3Engine(ttsModel);
-    const speakerSet = [...new Set([charName, ...(ignoreUser ? [] : [userName]), ...knownSpeakers].map(s => String(s || '').trim()).filter(Boolean))];
-    const speakerGuide = speakerSet.length
-        ? `Known character names (ALWAYS reuse exact canonical names when they match; avoid generic pronouns like "她"/"他"/"she"/"he" if the speaker is identifiable): ${speakerSet.join(', ')}`
-        : 'Use the exact canonical character name from the story; avoid generic pronouns when the speaker is identifiable.';
-
-    const userSkipRule = ignoreUser
-        ? `- IGNORE USER DIALOGUE: Do NOT extract any dialogue or inner monologue spoken by the user/protagonist${userName ? ` (name: "${userName}")` : ''} or attributed to "你"/"我"/"User". Completely skip all user lines and only extract lines spoken by other characters.`
-        : '';
-
-    const directionRules = [
+    return [
+        `You are a voice-script extraction and directing engine for Fish Audio (${drama3 ? 'Drama 3' : 'S2'}) TTS.`,
+        `Analyze the target story message and extract every eligible quoted spoken line into a structured JSON script.`,
+        ``,
+        `## Extraction Rules`,
+        `- Eligible: direct spoken dialogue enclosed in quotation marks (e.g. “...” / "..." / 「...」 / 『...』) or unmistakable vocalized cries/whispers.`,
+        `- Not eligible: unquoted third-person thoughts/psychological narration, pure environmental description, actions, indirect speech, quoted titles/terms, behind-the-scenes CoT/planning notes, or status/system UI blocks.`,
+        `{{user_skip_rule}}`,
+        `- Keep original chronological order.`,
+        `- One segment belongs to ONE speaker only.`,
+        `- Do NOT merge separate quotations separated by narration; keep each spoken quotation as its own natural segment so the TTS keeps natural pacing.`,
+        `- {{speaker_guide}}`,
+        ``,
+        `## Anchor Rule`,
+        `- "anchor" MUST be an exact, verbatim short substring copied from the target message (typically 8 to 30 characters from that spoken line, preserving original punctuation) so the UI can attach a play button right next to that line.`,
+        ``,
         `## Target Language & Voice Directing (Fish Audio Official Best Practices)`,
         `- Translate/adapt the dialogue in "text" into ${spec.name}. Align the spoken wording itself with the emotion (natural conversational particles, breathy hesitations, live anime/galgame voice-acting rhythm)—never stiff textbook translation.`,
         `- Output ONLY spoken words and square-bracket [...] cues in "text". Do NOT use XML/HTML tags (like <soft> or <emphasis>), narration, speaker prefixes, or non-acoustic meta labels (like [inner monologue]).`,
@@ -81,27 +87,6 @@ export function buildAnalysisPrompt({ language = 'ja', knownSpeakers = [], charN
         `- Never leave a line completely bare/flat: give every segment vivid acoustic life, pairing cues naturally with spoken interjections (ふふっ、ねえ……、んっ……、はぁ……) where fitting.`,
         `- Long monologue pacing: if a single continuous quotation is very long (over ~80 characters), split it naturally at sentence boundaries into 2–3 well-paced segments (each with its own matching "anchor") so the TTS stays expressive without awkward internal chunking.`,
         `- Handle all fictional registers faithfully (including tender, playful, dramatic, or explicit/NSFW dialogue) without omitting, summarizing, or softening spoken lines.`,
-    ];
-
-    const extra = String(customPrompt || '').trim();
-    return [
-        `You are a voice-script extraction and directing engine for Fish Audio (${drama3 ? 'Drama 3' : 'S2'}) TTS.`,
-        `Analyze the target story message and extract every eligible quoted spoken line into a structured JSON script.`,
-        ``,
-        `## Extraction Rules`,
-        `- Eligible: direct spoken dialogue enclosed in quotation marks (e.g. “...” / "..." / 「...」 / 『...』) or unmistakable vocalized cries/whispers.`,
-        `- Not eligible: unquoted third-person thoughts/psychological narration, pure environmental description, actions, indirect speech, quoted titles/terms, behind-the-scenes CoT/planning notes, or status/system UI blocks.`,
-        userSkipRule,
-        `- Keep original chronological order.`,
-        `- One segment belongs to ONE speaker only.`,
-        `- Do NOT merge separate quotations separated by narration; keep each spoken quotation as its own natural segment so the TTS keeps natural pacing.`,
-        `- ${speakerGuide}`,
-        ``,
-        `## Anchor Rule`,
-        `- "anchor" MUST be an exact, verbatim short substring copied from the target message (typically 8 to 30 characters from that spoken line, preserving original punctuation) so the UI can attach a play button right next to that line.`,
-        ``,
-        ...directionRules,
-        extra ? `\n## Additional User Instructions\n${extra}` : '',
         ``,
         `## Style Examples (Notice mid-sentence shifts, acoustic cues, and zero "[... tone]" fillers)`,
         `- Tender / emotional shift: "${spec.exampleNormal}"`,
@@ -110,9 +95,63 @@ export function buildAnalysisPrompt({ language = 'ja', knownSpeakers = [], charN
         ``,
         `## Output Format (STRICT JSON ONLY)`,
         `Return ONLY a valid JSON object matching this schema, with no markdown fences and no commentary:`,
-        `{"segments":[{"speaker":"林遥","anchor":"其实我也没有怪你","language":"${language}","text":"${spec.exampleNormal}"}]}`,
+        `{"segments":[{"speaker":"林遥","anchor":"其实我也没有怪你","language":"{{language}}","text":"${spec.exampleNormal}"}]}`,
         `If there is no eligible dialogue in the target message, return: {"segments":[]}`,
-    ].filter(Boolean).join('\n');
+    ].join('\n');
+}
+
+export function renderPromptTemplate(template, vars) {
+    const map = {
+        language: vars.language || 'ja',
+        tts_model: vars.ttsModel || 's2.1-pro-free',
+        char_name: vars.charName || '',
+        user_name: vars.userName || '',
+        known_speakers: vars.knownSpeakersText || '',
+        speaker_guide: vars.speakerGuide || '',
+        user_skip_rule: vars.userSkipRule || '',
+    };
+    return String(template ?? '')
+        .replace(/\{\{\s*(language|tts_model|char_name|user_name|known_speakers|speaker_guide|user_skip_rule)\s*\}\}/gi, (_, k) => map[k.toLowerCase()] ?? '')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
+}
+
+export function buildAnalysisPrompt({
+    language = 'ja',
+    knownSpeakers = [],
+    charName = '',
+    userName = '',
+    ignoreUser = false,
+    ttsModel = 's2.1-pro-free',
+    customPrompt = '',
+    systemPromptOverride = '',
+} = {}) {
+    const speakerSet = [...new Set([charName, ...(ignoreUser ? [] : [userName]), ...knownSpeakers].map(s => String(s || '').trim()).filter(Boolean))];
+    const knownSpeakersText = speakerSet.join(', ');
+    const speakerGuide = speakerSet.length
+        ? `Known character names (ALWAYS reuse exact canonical names when they match; avoid generic pronouns like "她"/"他"/"she"/"he" if the speaker is identifiable): ${knownSpeakersText}`
+        : 'Use the exact canonical character name from the story; avoid generic pronouns when the speaker is identifiable.';
+
+    const userSkipRule = ignoreUser
+        ? `- IGNORE USER DIALOGUE: Do NOT extract any dialogue or inner monologue spoken by the user/protagonist${userName ? ` (name: "${userName}")` : ''} or attributed to "你"/"我"/"User". Completely skip all user lines and only extract lines spoken by other characters.`
+        : '';
+
+    const rawTemplate = String(systemPromptOverride || '').trim()
+        || buildDefaultSystemPromptTemplate({ language, ttsModel });
+
+    let prompt = renderPromptTemplate(rawTemplate, {
+        language,
+        ttsModel,
+        charName,
+        userName,
+        knownSpeakersText,
+        speakerGuide,
+        userSkipRule,
+    });
+
+    const extra = String(customPrompt || '').trim();
+    if (extra) prompt += `\n\n## Additional User Instructions\n${extra}`;
+    return prompt;
 }
 
 export function buildUserPayload({ targetText, contextMessages = [], targetSpeaker = '', stripPatterns = '' }) {
@@ -210,6 +249,7 @@ export async function analyzeDialogue({
         ignoreUser: Boolean(settings.ignoreUser),
         ttsModel: settings.model || 's2.1-pro-free',
         customPrompt: settings.llmCustomPrompt,
+        systemPromptOverride: settings.llmSystemPromptOverride,
     });
     const userPrompt = buildUserPayload({ targetText: cleaned, contextMessages, targetSpeaker, stripPatterns });
 

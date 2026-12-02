@@ -1,6 +1,6 @@
 export function mountApp({ version = '2.0.4', keepOpen = false, reload = () => {}, modules }) {
     const {
-        analyzer: { analyzeDialogue, isDrama3Engine, testLlmConnection },
+        analyzer: { analyzeDialogue, buildDefaultSystemPromptTemplate, isDrama3Engine, testLlmConnection },
         browserAudio: { BrowserAudioStore, synthesizeBrowser },
         core: { DEFAULTS, SUGGESTED_ENGINES, dialogueRecords, isBlocked, quickDigest, voiceFor },
         inlineMod: { installInline },
@@ -86,8 +86,22 @@ export function mountApp({ version = '2.0.4', keepOpen = false, reload = () => {
           <input id="fa-llm-temp" type="number" min="0" max="1.5" step="0.1" class="text_pole">
         </label>
       </div>
-      <label>自定义补充提示词（可选，例如口癖/语气偏好/特定角色称呼规则）
-        <textarea id="fa-llm-prompt" class="text_pole" rows="2" placeholder="可选：补充给旁路模型的翻译或情绪标注指令"></textarea>
+      <div class="fa-row fa-prompt-bar">
+        <button id="fa-prompt-toggle" type="button">📝 编辑 LLM 系统提示词</button>
+        <small id="fa-prompt-badge" class="fa-prompt-badge"></small>
+      </div>
+      <div id="fa-prompt-editor" class="fa-prompt-editor" hidden>
+        <small>直接修改发给旁路 LLM 的完整 System Prompt，无需更新源码。可用变量：<code>{{language}}</code> <code>{{speaker_guide}}</code> <code>{{known_speakers}}</code> <code>{{user_skip_rule}}</code> <code>{{user_name}}</code> <code>{{char_name}}</code> <code>{{tts_model}}</code></small>
+        <textarea id="fa-llm-sysprompt" class="text_pole fa-sysprompt-area" rows="14" spellcheck="false"></textarea>
+        <div class="fa-row">
+          <button id="fa-prompt-save" type="button">💾 保存为自定义模板</button>
+          <button id="fa-prompt-load-default" type="button">载入当前默认模板</button>
+          <button id="fa-prompt-reset" type="button">恢复使用内置默认</button>
+          <button id="fa-prompt-close" type="button">收起</button>
+        </div>
+      </div>
+      <label>自定义补充提示词（可选，追加在系统提示词末尾）
+        <textarea id="fa-llm-prompt" class="text_pole" rows="2" placeholder="可选：补充给旁路模型的角色称呼、读音或特殊规则（如 Always write 小夜 as さや）"></textarea>
       </label>
       <label>正文预处理清洗正则（可选，每行一条 /pattern/flags，省 token）
         <textarea id="fa-llm-strip" class="text_pole" rows="2" placeholder="已内置清洗 &lt;acg_think&gt;、&lt;think&gt;、image###...###；可额外填如 /【Step[\s\S]*?』/g"></textarea>
@@ -686,6 +700,56 @@ export function mountApp({ version = '2.0.4', keepOpen = false, reload = () => {
         log('INFO', '正在测试旁路 LLM 接口…');
         const res = await testLlmConnection({ settings, llmApiKey });
         log('INFO', `旁路接口连通成功：模型 ${res.model} · ${res.ms} ms`);
+    });
+
+    function updatePromptBadge() {
+        const isCustom = Boolean(String(settings.llmSystemPromptOverride || '').trim());
+        const badge = $('prompt-badge');
+        if (!badge) return;
+        badge.textContent = isCustom ? '当前：自定义模板（已接管）' : '当前：内置默认模板';
+        badge.classList.toggle('fa-badge-custom', isCustom);
+    }
+    updatePromptBadge();
+
+    click('prompt-toggle', () => {
+        const editor = $('prompt-editor');
+        const opening = editor.hidden;
+        if (opening) {
+            $('llm-sysprompt').value = String(settings.llmSystemPromptOverride || '').trim()
+                || buildDefaultSystemPromptTemplate({ language: settings.language || 'ja', ttsModel: settings.model || 's2.1-pro-free' });
+        }
+        editor.hidden = !opening;
+    });
+
+    click('prompt-load-default', () => {
+        $('llm-sysprompt').value = buildDefaultSystemPromptTemplate({
+            language: settings.language || 'ja',
+            ttsModel: settings.model || 's2.1-pro-free',
+        });
+        log('INFO', '已载入当前语言/引擎的默认模板到编辑框（点击“保存为自定义模板”后生效）');
+    });
+
+    click('prompt-save', () => {
+        const text = $('llm-sysprompt').value.trim();
+        settings.llmSystemPromptOverride = text;
+        save();
+        updatePromptBadge();
+        log('INFO', text ? '自定义 LLM 系统提示词已保存并立即生效（重新解析楼层即可看到效果）' : '内容为空，已切回内置默认模板');
+    });
+
+    click('prompt-reset', () => {
+        settings.llmSystemPromptOverride = '';
+        save();
+        $('llm-sysprompt').value = buildDefaultSystemPromptTemplate({
+            language: settings.language || 'ja',
+            ttsModel: settings.model || 's2.1-pro-free',
+        });
+        updatePromptBadge();
+        log('INFO', '已恢复使用内置默认 LLM 系统提示词');
+    });
+
+    click('prompt-close', () => {
+        $('prompt-editor').hidden = true;
     });
 
     click('analyze-latest', async () => {

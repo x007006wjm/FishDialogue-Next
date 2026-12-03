@@ -1,4 +1,4 @@
-import { dialogueRecords, isBlocked, quickDigest } from './core.mjs';
+import { dialogueRecords, isBlocked, quickDigest, storedDialogueFor } from './core.mjs';
 
 const PROTECTED_SELECTOR = 'pre,code,iframe,script,style,textarea,button,input,select,svg,canvas,.fa-inline,.fa-inline-note,.fa-line-dock,.fa-msg-bar,[contenteditable="true"]';
 const SAFE_TAGS = new Set(['P', 'SPAN', 'EM', 'STRONG', 'B', 'I', 'BR', 'Q', 'S', 'DEL', 'MARK', 'SMALL', 'U']);
@@ -14,19 +14,20 @@ function createInlineControl(doc, segment) {
     const playBtn = doc.createElement('button');
     playBtn.type = 'button';
     playBtn.className = 'fa-line-play';
-    playBtn.textContent = '▶ 播放';
+    playBtn.textContent = '▶';
     playBtn.setAttribute('aria-label', '播放这一句');
 
     const replayBtn = doc.createElement('button');
     replayBtn.type = 'button';
     replayBtn.className = 'fa-line-replay';
     replayBtn.textContent = '↺';
+    replayBtn.title = '重播这一句';
     replayBtn.setAttribute('aria-label', '重播这一句');
 
     const state = doc.createElement('span');
     state.className = 'fa-line-state';
 
-    span.append(playBtn, replayBtn, state);
+    span.append(playBtn, state, replayBtn);
     return span;
 }
 
@@ -154,10 +155,9 @@ function reconcileMessageBar(container, target, id, message, records, analyzingS
         (dock || target).after(bar);
     }
 
-    const stored = message.extra?.fish_dialogue;
+    const stored = storedDialogueFor(message);
     const isAnalyzing = analyzingState === 'analyzing';
-    const currentRev = quickDigest(message.mes);
-    const isStale = Boolean(stored?.version === 2 && stored.revision && stored.revision !== currentRev);
+    const isStale = false;
     const isPlayingMsg = Boolean(current.running && current.uiKey?.startsWith(`${id}:`));
     const errText = stored?.status === 'error' ? (stored.error || '解析失败') : '';
 
@@ -242,8 +242,21 @@ export function installInline({
 
     const recordsFor = message => dialogueRecords(message, settings, context().name2);
 
+    function clearInjectedDom() {
+        for (const el of document.querySelectorAll('#chat .fa-inline[data-fa-injected="1"], #chat .fa-line-dock, #chat .fa-msg-bar')) {
+            el.remove();
+        }
+        for (const t of document.querySelectorAll('#chat .mes_text[data-fa-signature]')) {
+            delete t.dataset.faSignature;
+        }
+    }
+
     function render() {
         if (disconnected) return;
+        if (settings.enabled === false) {
+            clearInjectedDom();
+            return;
+        }
         const c = context();
         const state = current();
 
@@ -263,6 +276,9 @@ export function installInline({
             reconcileDock(target.parentElement, target, records, present);
             reconcileMessageBar(target.parentElement, target, id, message, records, isAnalyzing(id) ? 'analyzing' : 'idle', state);
 
+            const distinctSpeakers = new Set(records.map(r => String(r.speaker || '').trim()).filter(Boolean));
+            const multiSpeaker = distinctSpeakers.size > 1;
+
             for (const control of element.querySelectorAll('.fa-inline[data-fa-block]')) {
                 const idx = Number(control.dataset.faBlock);
                 const b = records[idx];
@@ -279,16 +295,17 @@ export function installInline({
                 button.disabled = muted;
                 replay.disabled = muted;
                 const label = muted
-                    ? '已屏蔽'
+                    ? '⊘'
                     : (active && state.running
-                        ? (state.phase === 'generating' ? '等待音频…' : state.paused ? '▶ 继续' : '❚❚ 暂停')
-                        : '▶ 播放');
+                        ? (state.phase === 'generating' ? '⏳' : state.paused ? '▶' : '❚❚')
+                        : '▶');
                 if (button.textContent !== label) button.textContent = label;
 
                 const suffix = p
-                    ? ({ queued: '待合成', requesting: '请求中', receiving: '接收中', saving: '保存中', ready: '已就绪', failed: '失败', canceled: '已取消' }[p.status] || '')
+                    ? ({ queued: '待', requesting: '生', receiving: '收', saving: '存', ready: '', failed: '败', canceled: '' }[p.status] || '')
                     : '';
-                const value = `${b.speaker} · ${b.block + 1}${suffix ? ' · ' + suffix : ''}`;
+                const baseTag = multiSpeaker ? `${b.speaker}·${b.block + 1}` : `${b.block + 1}`;
+                const value = suffix ? `${baseTag}·${suffix}` : baseTag;
                 if (detail.textContent !== value) detail.textContent = value;
                 control.classList.toggle('fa-line-active', Boolean(active && state.running));
             }
@@ -312,6 +329,7 @@ export function installInline({
     if (chat) observer.observe(chat, { childList: true, characterData: true, subtree: true });
 
     const onClick = async event => {
+        if (settings.enabled === false) return;
         const barBtn = event.target.closest?.('.fa-bar-btn');
         if (barBtn) {
             const element = barBtn.closest('.mes[mesid]');
@@ -368,6 +386,7 @@ export function installInline({
             disconnected = true;
             observer.disconnect();
             document.removeEventListener('click', onClick);
+            clearInjectedDom();
         },
     };
 }

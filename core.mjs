@@ -1,4 +1,6 @@
 export const DEFAULTS = Object.freeze({
+    enabled: true,
+
     // Fish Audio TTS (aligned 1:1 with official Fish Audio console defaults)
     baseUrl: 'https://api.fish.audio',
     model: 's2.1-pro-free',
@@ -176,9 +178,24 @@ export function normalizeSegments(rawSegments, defaultLanguage = 'ja') {
     return out;
 }
 
+export function storedDialogueFor(message) {
+    if (!message) return null;
+    const currentRev = quickDigest(message.mes);
+    const byRev = message.extra?.fish_dialogue_by_rev;
+    if (byRev && typeof byRev === 'object' && Object.hasOwn(byRev, currentRev)) {
+        const hit = byRev[currentRev];
+        if (hit?.version === 2) return hit;
+    }
+    const stored = message.extra?.fish_dialogue;
+    if (stored?.version === 2 && (!stored.revision || stored.revision === currentRev)) {
+        return stored;
+    }
+    return null;
+}
+
 export function dialogueRecords(message, settings, fallbackSpeaker = '') {
     if (!message) return [];
-    const stored = message.extra?.fish_dialogue;
+    const stored = storedDialogueFor(message);
     if (stored?.version === 2 && Array.isArray(stored.segments) && stored.segments.length > 0) {
         return stored.segments.map((s, idx) => ({
             ...s,

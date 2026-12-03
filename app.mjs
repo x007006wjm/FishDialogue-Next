@@ -1,5 +1,5 @@
 export function mountApp({
-    version = '2.3.1',
+    version = '2.3.2',
     openStudioOnMount = false,
     initialTab = 'dashboard',
     reload = () => {},
@@ -8,7 +8,7 @@ export function mountApp({
     const {
         analyzer: { analyzeDialogue, buildDefaultSystemPromptTemplate, isDrama3Engine, testLlmConnection },
         browserAudio: { BrowserAudioStore, synthesizeBrowser },
-        core: { DEFAULTS, SUGGESTED_ENGINES, dialogueRecords, isBlocked, quickDigest, voiceFor },
+        core: { DEFAULTS, SUGGESTED_ENGINES, dialogueRecords, isBlocked, quickDigest, storedDialogueFor, voiceFor },
         inlineMod: { installInline },
         player: { SpeechQueue },
         preview: { defaultVoicePreview },
@@ -66,6 +66,7 @@ export function mountApp({
     <span class="fa-ext-title"><i class="fa-solid fa-headphones"></i> Fish 对话音声 Next</span>
     <span class="fa-pill">v${version}</span>
   </div>
+  <label class="fa-ext-toggle"><input id="fa-ext-enabled" type="checkbox"><span>启用插件（关闭后隐藏所有语音按钮并停止自动解析）</span></label>
   <div class="fa-ext-mini-actions">
     <button id="fa-ext-open" type="button" class="menu_button">🎛 打开控制中心</button>
     <button id="fa-ext-reload" type="button" class="menu_button" title="拉取扩展更新后点此免刷新重载">🔄 热重载</button>
@@ -110,7 +111,8 @@ export function mountApp({
     <section class="fa-tab-pane" data-pane="dashboard">
       <div class="fa-grid-2">
         <div class="fa-card">
-          <div class="fa-card-title">自动化开关</div>
+          <div class="fa-card-title">总开关与自动化</div>
+          <label id="fa-master-wrap" class="fa-switch fa-master-switch"><input id="fa-enabled" type="checkbox"><span>🔌 启用 Fish 对话音声插件（总开关）</span></label>
           <label class="fa-switch"><input id="fa-auto-analyze" type="checkbox"><span>新回复自动旁路解析台词</span></label>
           <label class="fa-switch"><input id="fa-auto-synth" type="checkbox"><span>解析后自动后台合成并缓存</span></label>
           <label class="fa-switch"><input id="fa-ignore-user" type="checkbox"><span>自动跳过当前 User 台词（抢话流专用）</span></label>
@@ -861,7 +863,7 @@ export function mountApp({
         if (!message || message.is_user || message.is_system) throw new Error('指定楼层不是有效的 AI 消息');
 
         const rev = quickDigest(message.mes);
-        const existing = message.extra?.fish_dialogue;
+        const existing = storedDialogueFor(message);
         if (!force && existing?.version === 2 && existing.revision === rev && existing.status === 'ready') {
             log('INFO', `第 ${id} 楼已有最新解析结果（${existing.segments?.length || 0} 段）`);
             if (autoSynthAfter) synthesizeMessageById(id);
@@ -901,20 +903,30 @@ export function mountApp({
                 onDebug: recordDebug,
             });
 
-            if (controller.signal.aborted || !c.chat.includes(message)) return [];
+            if (controller.signal.aborted || !c.chat.includes(message) || quickDigest(message.mes) !== rev) return [];
 
             message.extra ||= {};
-            message.extra.fish_dialogue = {
-                ...(message.extra.fish_dialogue || {}),
+            const payload = {
                 version: 2,
-                id: message.extra.fish_dialogue?.id || (globalThis.crypto?.randomUUID?.() || c.uuidv4()),
+                id: globalThis.crypto?.randomUUID?.() || c.uuidv4(),
                 revision: rev,
+                swipeId: message.swipe_id,
                 language: settings.language,
                 status: 'ready',
                 error: '',
                 analyzedAt: Date.now(),
                 segments,
             };
+            message.extra.fish_dialogue = payload;
+            const byRev = (message.extra.fish_dialogue_by_rev && typeof message.extra.fish_dialogue_by_rev === 'object')
+                ? message.extra.fish_dialogue_by_rev
+                : {};
+            byRev[rev] = payload;
+            const revKeys = Object.keys(byRev);
+            if (revKeys.length > 8) {
+                for (const oldKey of revKeys.slice(0, revKeys.length - 8)) delete byRev[oldKey];
+            }
+            message.extra.fish_dialogue_by_rev = byRev;
             try { await c.saveChat(); } catch { log('WARN', '解析结果已生成，但保存到聊天记录失败'); }
 
             log('INFO', `第 ${id} 楼解析完成：提取 ${segments.length} 段对白（耗时 ${Math.round(performance.now() - start)} ms）`);
@@ -1028,6 +1040,33 @@ export function mountApp({
         $('tts-chunk-val').textContent = String(Math.round(Number(settings.ttsChunkLength || 200)));
         $('tts-adv-box').hidden = !settings.ttsAdvancedOverride;
     }
+
+    const extEnabledEl = extCard.querySelector('#fa-ext-enabled');
+    function syncEnabledUI() {
+        const on = settings.enabled !== false;
+        if ($('enabled')) $('enabled').checked = on;
+        if (extEnabledEl) extEnabledEl.checked = on;
+        $('master-wrap')?.classList.toggle('is-off', !on);
+        studio.querySelector('.fa-status-dot')?.classList.toggle('is-off', !on);
+    }
+    function setEnabled(nextOn) {
+        const on = Boolean(nextOn);
+        settings.enabled = on;
+        save();
+        syncEnabledUI();
+        if (!on) {
+            cancelAllAnalyses();
+            stopAll();
+            inline?.schedule();
+            log('INFO', '插件总开关已关闭（已隐藏聊天内语音按钮并停止自动解析）');
+        } else {
+            inline?.schedule();
+            log('INFO', '插件总开关已开启');
+        }
+    }
+    syncEnabledUI();
+    $('enabled')?.addEventListener('change', e => setEnabled(e.target.checked));
+    extEnabledEl?.addEventListener('change', e => setEnabled(e.target.checked));
 
     bind('auto-analyze', 'autoAnalyze', 'checkbox');
     bind('auto-synth', 'autoSynthesize', 'checkbox');
@@ -1916,6 +1955,7 @@ export function mountApp({
     };
 
     bindEvent(c.eventTypes.CHARACTER_MESSAGE_RENDERED, async (id, type) => {
+        if (settings.enabled === false) return;
         const message = ctx().chat?.[id];
         if (!message || message.is_user || message.is_system) return;
         inline.schedule();
@@ -1936,7 +1976,7 @@ export function mountApp({
     for (const event of ['CHAT_CHANGED', 'MESSAGE_SWIPED', 'MESSAGE_DELETED', 'MESSAGE_EDITED', 'MESSAGE_UPDATED']) {
         if (c.eventTypes[event]) {
             bindEvent(c.eventTypes[event], () => {
-                if (event === 'CHAT_CHANGED') cancelAllAnalyses();
+                if (event === 'CHAT_CHANGED' || event === 'MESSAGE_SWIPED') cancelAllAnalyses();
                 stopAll();
                 seenAuto.clear();
                 inline.schedule();

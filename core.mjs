@@ -40,13 +40,13 @@ export const DEFAULTS = Object.freeze({
 });
 
 export const SUGGESTED_ENGINES = Object.freeze([
+    's3-pro-free',
+    's3-pro',
+    'drama-3',
     's2.1-pro-free',
     's2.1-pro',
     's2-pro',
     's1',
-    'drama-3',
-    'drama-3-preview',
-    's3-drama',
 ]);
 
 export const SUPPORTED_LANGUAGES = Object.freeze({

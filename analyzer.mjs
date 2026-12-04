@@ -28,6 +28,10 @@ export function isDrama3Engine(model = '') {
     return /drama[-_ ]?3|s3[-_ ]?drama/i.test(String(model || '').trim());
 }
 
+export function isS3ProEngine(model = '') {
+    return /^s3[-_ ]?pro/i.test(String(model || '').trim());
+}
+
 export function buildCompletionsEndpoint(baseUrl, useProxy = true) {
     const raw = String(baseUrl || '').trim();
     if (!raw) throw new Error('请先填写旁路 LLM 的 Base URL');
@@ -57,9 +61,62 @@ export function buildCompletionsEndpoint(baseUrl, useProxy = true) {
     };
 }
 
-export function buildDefaultSystemPromptTemplate({ language = 'ja', ttsModel = 's2.1-pro-free', preset = 'auto' } = {}) {
+export function buildDefaultSystemPromptTemplate({ language = 'ja', ttsModel = 's3-pro-free', preset = 'auto' } = {}) {
     const spec = LANGUAGE_SPEC[language] || LANGUAGE_SPEC.ja;
     const useDrama3Asmr = preset === 'drama3-asmr' || (preset === 'auto' && isDrama3Engine(ttsModel));
+    const useS3Pro = !useDrama3Asmr && (preset === 's3-pro' || (preset === 'auto' && isS3ProEngine(ttsModel)));
+
+    if (useS3Pro) {
+        const s3Examples = language === 'zh'
+            ? [
+                `- Natural teasing: "[chuckling]哼，忙了这么久，终于肯抬头看我一眼啦？[pause][压低声音、带着坏笑]再这么盯着屏幕看，<whisper>我可要吃醋了哦？</whisper>[sigh][声音放软、带点委屈]其实……<soft>我只是想让你多陪我一会儿</soft>而已。"`,
+                `- Dramatic / urgent: "[倒吸一口冷气]等等！<fast>快点离开那里！</fast>[声音微微发颤]<forceful>这里由我来挡住</forceful>……所以，<stress>千万别回头</stress>！"`,
+                `- Intimate / NSFW: "[panting]唔……啊、不行……那里太敏感了……[shaky breath][喘着气发颤]哈啊……主人的手、好烫……[crying]<whisper>真的受不了了……脑子一片空白……</whisper>[含糊不清]<slow>要坏掉了……</slow>"`,
+            ]
+            : language === 'en'
+                ? [
+                    `- Natural teasing: "[chuckling]Heh, you finally looked over at me. [pause][lowering voice, teasing]Keep staring at that screen and <whisper>I might actually get jealous, you know?</whisper> [sigh][softening, a little hurt]Hey... I really just wanted <soft>you to stay beside me a bit longer</soft>."`,
+                    `- Dramatic / urgent: "[sharp intake of breath]Wait! <fast>Get away from there right now!</fast> [voice trembling]<forceful>I'll hold this off myself</forceful>... so <stress>don't look back</stress>!"`,
+                    `- Intimate / NSFW: "[panting]Nnh... ah, no, that spot is too sensitive... [shaky breath][breathless, trembling]Haa... your fingers are reaching so deep... [crying]<whisper>I can't take it anymore... my mind's going blank...</whisper> [slurred]<slow>I'm breaking...</slow>"`,
+                ]
+                : [
+                    `- Natural teasing: "[chuckling]ふふ、やっとこっちを見てくれたんだね。[pause][voice dropping low, teasing]そんなに画面ばかり見つめてると、<whisper>嫉妬しちゃうよ？</whisper>[sigh][softening, a little hurt]ねえ……本当は、<soft>もう少しだけそばにいてほしいんだけど</soft>……ダメかな？"`,
+                    `- Dramatic / urgent: "[sharp intake of breath]待って！<fast>今すぐそこを離れて！</fast>[voice shaking]<forceful>私が絶対に止めてみせるから</forceful>……だから、<stress>振り向かないで</stress>！"`,
+                    `- Intimate / NSFW: "[panting]んっ……あっ、だめ、そこは敏感すぎるってば……[shaky breath][breathless, voice trembling]はぁ……ご主人様の指、奥まで当たって……[crying]<whisper>もう無理……頭、真っ白になっちゃう……っ、</whisper>[slurred, losing focus]<slow>壊れちゃうよぉ……</slow>"`,
+                ];
+        return [
+            `You are an elite voice-script director for Fish Audio S3 Pro TTS.`,
+            `Extract every eligible quoted spoken line from the target message into a JSON script engineered for S3 Pro's natural conversational flow, crisp pronunciation, and expressive vocal contrast.`,
+            ``,
+            `## Extraction Rules`,
+            `- Eligible: direct spoken dialogue in quotation marks (“...” / "..." / 「...」 / 『...』) or unmistakable vocalized whispers/breaths/cries.`,
+            `- Not eligible: unquoted third-person thoughts/narration, environment descriptions, actions, indirect speech, CoT notes, or UI/status blocks.`,
+            `{{user_skip_rule}}`,
+            `- Keep chronological order. One segment = ONE speaker only.`,
+            `- Do NOT merge separate quotations across narration. If a single continuous quotation exceeds ~80 characters, split it naturally at sentence boundaries into 2–3 segments (each with its own matching "anchor").`,
+            `- {{speaker_guide}}`,
+            ``,
+            `## Anchor Rule`,
+            `- "anchor" MUST be an exact, verbatim short substring (8–30 chars) from that spoken line in the target message so the UI can place the play button next to it.`,
+            ``,
+            `## S3 Pro Directing Rules (Crisp, Natural & Expressive)`,
+            `- Translate/adapt "text" into ${spec.name}.`,
+            `- NEVER write flat "[... tone]" fillers ([Gentle tone], [Playful tone], [Cheerful tone], [Thoughtful tone], [Calm tone], etc.) or meta labels like [inner monologue].`,
+            `- Keep cues concise and grounded (avoid over-stacking verbose mic/ASMR adjectives unless the scene is explicitly intimate ear-whispering):`,
+            `  1. **Open-Domain Bracket Cues [...]**: place right where the delivery shifts—describe natural acting cleanly (e.g. [chuckling], [sigh], [soft exhale], [laughing nervously], [voice dropping low, teasing], [choked up, crying quietly], [through gritted teeth, forcing a smile], [panting], [pause]).`,
+            `  2. **Paired Scoped Tags (Word-Level Contrast)**: S3 Pro natively supports 7 paired tags—<whisper>...</whisper>, <soft>...</soft>, <slow>...</slow>, <fast>...</fast>, <emphasis>...</emphasis>, <stress>...</stress>, <forceful>...</forceful>. Wrap ONLY short key words or phrases (2–6 words, NEVER wrap an entire sentence) to highlight contrast, intimacy, urgency, or punch.`,
+            `  3. **Mid-Sentence Shifts**: shift [...] mid-sentence when mood or pace changes instead of leaving long lines flat.`,
+            `- Handle all fictional registers faithfully (tender, teasing, dramatic, or explicit/NSFW) without softening, omitting, or sanitizing spoken lines.`,
+            ``,
+            `## Reference Examples (S3 Pro Benchmark)`,
+            ...s3Examples,
+            ``,
+            `## Output Format (STRICT JSON ONLY)`,
+            `Return ONLY valid JSON with no markdown fences and no commentary:`,
+            `{"segments":[{"speaker":"林遥","anchor":"原文台词片段","language":"{{language}}","text":"[chuckling]ふふ、やっとこっちを見てくれたんだね。"}]}`,
+            `If no eligible dialogue exists, return: {"segments":[]}`,
+        ].join('\n');
+    }
 
     if (useDrama3Asmr) {
         return [

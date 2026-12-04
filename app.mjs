@@ -1,12 +1,12 @@
 export function mountApp({
-    version = '2.3.2',
+    version = '2.3.3',
     openStudioOnMount = false,
     initialTab = 'dashboard',
     reload = () => {},
     modules,
 }) {
     const {
-        analyzer: { analyzeDialogue, buildDefaultSystemPromptTemplate, isDrama3Engine, testLlmConnection },
+        analyzer: { analyzeDialogue, buildDefaultSystemPromptTemplate, isDrama3Engine, isS3ProEngine, testLlmConnection },
         browserAudio: { BrowserAudioStore, synthesizeBrowser },
         core: { DEFAULTS, SUGGESTED_ENGINES, dialogueRecords, isBlocked, quickDigest, storedDialogueFor, voiceFor },
         inlineMod: { installInline },
@@ -198,6 +198,7 @@ export function mountApp({
             <small id="fa-prompt-badge" class="fa-muted"></small>
           </div>
           <div class="fa-row">
+            <button id="fa-preset-s3pro" type="button" class="fa-btn fa-btn-sm">🚀 载入 S3 Pro 模板</button>
             <button id="fa-preset-drama3" type="button" class="fa-btn fa-btn-sm">✨ 载入 Drama 3 ASMR 模板</button>
             <button id="fa-preset-s2" type="button" class="fa-btn fa-btn-sm">🎧 载入 S2 自然模板</button>
           </div>
@@ -240,15 +241,16 @@ export function mountApp({
           </label>
           <label class="fa-field">
             <span>语音引擎（支持自由输入新模型）</span>
-            <input id="fa-model" class="fa-input" type="text" list="fa-engine-list" placeholder="drama-3 / s2.1-pro-free">
+            <input id="fa-model" class="fa-input" type="text" list="fa-engine-list" placeholder="s3-pro-free / s3-pro / drama-3">
             <datalist id="fa-engine-list">${engineOptionsHtml}</datalist>
           </label>
         </div>
         <div class="fa-row fa-mt-4">
           <span class="fa-muted">快捷切引擎：</span>
-          <button type="button" class="fa-chip fa-engine-chip" data-engine="drama-3">drama-3（付费旗舰）</button>
-          <button type="button" class="fa-chip fa-engine-chip" data-engine="s2.1-pro-free">s2.1-pro-free（免费）</button>
-          <button type="button" class="fa-chip fa-engine-chip" data-engine="s2.1-pro">s2.1-pro</button>
+          <button type="button" class="fa-chip fa-engine-chip" data-engine="s3-pro-free">s3-pro-free（免费新旗舰）</button>
+          <button type="button" class="fa-chip fa-engine-chip" data-engine="s3-pro">s3-pro（付费旗舰）</button>
+          <button type="button" class="fa-chip fa-engine-chip" data-engine="drama-3">drama-3（ASMR/戏剧）</button>
+          <button type="button" class="fa-chip fa-engine-chip" data-engine="s2.1-pro-free">s2.1-pro-free</button>
         </div>
         <div class="fa-row fa-field-inline fa-mt-8">
           <label class="fa-field fa-flex-1">
@@ -886,7 +888,9 @@ export function mountApp({
 
         const start = performance.now();
         const isCustom = Boolean(String(settings.llmSystemPromptOverride || '').trim());
-        const promptMode = isCustom ? '自定义模板' : (isDrama3Engine(settings.model) ? 'Drama 3 ASMR 模板' : 'S2 自然模板');
+        const promptMode = isCustom
+            ? '自定义模板'
+            : (isDrama3Engine(settings.model) ? 'Drama 3 ASMR 模板' : (isS3ProEngine(settings.model) ? 'S3 Pro 模板' : 'S2 自然模板'));
         log('INFO', `开始旁路解析第 ${id} 楼（模型：${settings.llmModel}，语言：${settings.language}，${promptMode}）`);
 
         try {
@@ -1138,7 +1142,9 @@ export function mountApp({
         const isCustom = Boolean(String(settings.llmSystemPromptOverride || '').trim());
         const badge = $('prompt-badge');
         if (!badge) return;
-        const autoMode = isDrama3Engine(settings.model) ? 'Drama 3 ASMR 满血版' : 'S2 自然版';
+        const autoMode = isDrama3Engine(settings.model)
+            ? 'Drama 3 ASMR 满血版'
+            : (isS3ProEngine(settings.model) ? 'S3 Pro 精准表演版' : 'S2 自然版');
         badge.textContent = isCustom
             ? '当前：自定义模板（已完全接管）'
             : `当前：内置自动适配（${autoMode}）`;
@@ -1166,6 +1172,15 @@ export function mountApp({
             area.selectionStart = area.selectionEnd = start + token.length;
         });
     }
+
+    click('preset-s3pro', () => {
+        $('llm-sysprompt').value = buildDefaultSystemPromptTemplate({
+            language: settings.language || 'ja',
+            ttsModel: 's3-pro-free',
+            preset: 's3-pro',
+        });
+        log('INFO', '已载入 S3 Pro 精准表演模板（支持 7 种词级标签，点“保存为自定义模板”即可锁定生效）');
+    });
 
     click('preset-drama3', () => {
         $('llm-sysprompt').value = buildDefaultSystemPromptTemplate({

@@ -1,5 +1,5 @@
 export function mountApp({
-    version = '2.3.3',
+    version = '2.3.4',
     openStudioOnMount = false,
     initialTab = 'dashboard',
     reload = () => {},
